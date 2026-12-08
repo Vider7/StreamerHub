@@ -26,7 +26,7 @@ There is one process. `Application.Run` owns the UI thread; Kestrel and chat/mus
 | `web/` | `web/` | Synced to the newer source: amber theme and update chip. |
 | `StreamerHub.csproj` | `WebView2DarkWindow.csproj` | net9, WebView2, self-contained single-file publish, external content folders. |
 
-The chat and music classes were carried over with only the amber color changes. The target's WebSocket reassembly loop (`MemoryStream`, `EndOfMessage`, 256 KB cap) is intentional and must not be replaced with the original single-read version.
+The port carries over the chat and music classes with only the amber color changes, and keeps the WebSocket reassembly loop (`MemoryStream`, `EndOfMessage`, 256 KB cap) from the newer source. The loop is intentional; do not replace it with the original single-read version.
 
 ## Startup and lifetime
 
@@ -41,19 +41,19 @@ The chat and music classes were carried over with only the amber color changes. 
 
 Kestrel binds loopback by default, or `0.0.0.0` when `AllowNetwork` is true. Routes:
 
-- `GET /api/health` — liveness probe.
-- `GET /api/stream/{id}` — audio stream for mpv.
-- `GET /api/thumb/{id}`, `GET /api/translate` — dashboard helpers.
-- `GET /` and static files — built `wwwroot`.
-- `/ws` — JSON messages.
+- `GET /api/health`: liveness probe.
+- `GET /api/stream/{id}`: audio stream for mpv.
+- `GET /api/thumb/{id}`, `GET /api/translate`: dashboard helpers.
+- `GET /` and static files: built `wwwroot`.
+- `/ws`: JSON messages.
 
 The first `/ws` message is `init` with `app`, `music`, `chat`, `activity`, `stats`, `conn`, `setup`, `account`, `theme`, `themeColor`, `cbmode`, and `update`. Later messages are events (`music`, `chat`, `notice`, `theme`, `update`, ...). The dashboard sends typed messages such as `search`, `play`, `config`, `restart`, and `update`.
 
-`update/restart` are accepted only from loopback peers, even when LAN access is enabled, because they can replace or terminate the app. Other dashboard actions remain available to remotes by design.
+The hub accepts `update/restart` only from loopback peers, even when LAN access is enabled, because they can replace or terminate the app. Other dashboard actions remain available to remotes by design.
 
 ## Updater flow
 
-1. `UpdateService.Start()` checks the configured feed after a short delay and periodically afterwards. Status changes are broadcast as `type:"update"`.
+1. `UpdateService.Start()` checks the configured feed after a short delay and periodically afterwards. The service broadcasts status changes as `type:"update"`.
 2. The dashboard's Settings → Updates tab calls `send({type:"update",action:"check"|"apply"})`.
 3. For `apply`, the hub first checks `Updater.Ready`. If no staged release exists, it broadcasts `status:"error"` and a notice; it does not show the installing overlay.
 4. On a real apply, the hub broadcasts "installing update...", the client sets `sh.updating` and shows the overlay, and `ApplyNow()` pauses playback and starts the staged exe with `--apply-update <appDir> <version>`.
@@ -77,16 +77,16 @@ The server persists the shared theme and the overlay follows it over `/ws`. Unkn
 
 ## Visual direction
 
-Working name: **studio deck**. The dashboard is a live control surface, not a marketing page. It should read like hardware: graphite bays, amber signal lamps, condensed instrumentation type, physical key controls.
+Working name: **studio deck**. The dashboard is a live control surface built for use during a stream. It should read like hardware: graphite bays, amber signal lamps, condensed instrumentation type, physical key controls.
 
-Dials: **ENERGY 2 / RHYTHM 2 / MOTION 1**. Confident but quiet; bays whose density follows their content; motion only as state feedback.
+Dials: **ENERGY 2 / RHYTHM 2 / MOTION 1**. It should feel confident but quiet. Bay density follows content, and motion only reports state.
 
 ### Identity
 
 - Amber (`#ff9f1c`) is the house signal color. It marks action, focus, and live state, never a background wash.
 - One accent at a time. Rose, mint, violet, blue, custom, and rgb themes swap it through tokens. New surfaces must use `var(--accent)` plus `color-mix`, never a hardcoded amber.
 - Platform logos carry their own brand color; avoid recoloring or tinting them with the accent.
-- Dark is deliberate. This window sits beside a stream, inside OBS captures, and often on a second monitor at night. It is not dark "because tech".
+- Dark is deliberate: the window sits beside a stream, inside OBS captures, and often on a second monitor at night.
 
 ### Type
 

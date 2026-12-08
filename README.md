@@ -2,7 +2,7 @@
 
 StreamerHub is a Windows desktop companion for streamers: Twitch + TikTok chat in one window, live stats, and viewer song requests that play through a background player you capture in OBS.
 
-v2 replaces the old tray + browser shell with a native WebView2 window. The backend, chat services, music engine, and React dashboard still run locally on your PC — only the shell changed.
+v2 replaces the old tray and browser shell with a native WebView2 window. The backend, chat services, music engine, and React dashboard still run locally on your PC. Only the shell changed.
 
 ![StreamerHub dashboard](docs/dashboard.png)
 
@@ -12,7 +12,7 @@ v2 replaces the old tray + browser shell with a native WebView2 window. The back
 2. Download `StreamerHub-win-x64.zip` and extract it to a folder you can write to.
 3. Run `StreamerHub.exe`.
 
-Windows 10/11 and the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) are required. The runtime is already installed on most up-to-date systems.
+Windows 10/11 and the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) are required. Windows 11 includes the runtime. On Windows 10, install it if the app does not start.
 
 Music requests need `mpv` and `yt-dlp`. The release zip includes both in `tools/`, so a fresh install can play requests right away. To use different builds, put them in `tools/` or set `Music.MpvPath` / `Music.YtDlpPath` in `Config.json`.
 
@@ -20,27 +20,27 @@ Music requests need `mpv` and `yt-dlp`. The release zip includes both in `tools/
 
 Existing installs update through the built-in updater (`Settings → Updates`) or by downloading the v2 zip and extracting it over the old install folder after quitting the app.
 
-- `Config.json` is preserved. Channel, Twitch/TikTok credentials, music settings, theme, queue, likes, and last position carry over.
+- The updater preserves `Config.json`, so channel, Twitch/TikTok credentials, music settings, theme, queue, likes, and last position carry over.
 - `tools/` is included in the release zip. The updater copies the bundled `tools/` over the old folder; paths set in `Config.json` still win.
-- The tray icon and browser tab are gone. StreamerHub opens its own desktop window.
+- v2 removes the tray icon and browser tab. StreamerHub opens its own desktop window.
 - If the update check does not show v2 immediately, use `Check now` in `Settings → Updates`.
 
 ## What is here
 
-- `Program.cs` — entry point, single-instance mutex, `--port`, `--restart`, `--apply-update`.
-- `Desktop/MainForm.cs` — WebView2 window with a dark title bar; loads the local backend URL.
-- `Server/BackendHost.cs` — starts the local ASP.NET host and wires chat, music, updater, and events to the window.
-- `Server/WebSocketHub.cs` — `/ws` JSON protocol used by the dashboard and overlay.
-- `Chat/`, `Music/` — Twitch/TikTok chat, avatars, stats, and the mpv-based request queue.
-- `web/` — React/TypeScript dashboard source. `npm run build` writes to `wwwroot/`.
-- `wwwroot/` — built dashboard and public files served by the backend (generated; not committed).
-- `Assets/` — app icon plus synced copies of the public static files. `MainForm` reads `Assets/app.ico`.
-- `references/` — design source files used while building the dashboard.
-- `docs/` — screenshots used in this README.
-- `THIRD-PARTY-NOTICES.md`, `licenses/` — notices for the bundled `mpv` and `yt-dlp` builds.
-- `tools/` — local `mpv` and `yt-dlp` binaries; not committed, copied into release builds.
-- `Config.json` — settings template; publish-only so a developer's debug config is not overwritten.
-- `version.txt` / `version.json` — current version and the update manifest served from `main`.
+- `Program.cs`: entry point, single-instance mutex, `--port`, `--restart`, `--apply-update`.
+- `Desktop/MainForm.cs`: WebView2 window with a dark title bar; loads the local backend URL.
+- `Server/BackendHost.cs`: starts the local ASP.NET host and wires chat, music, updater, and events to the window.
+- `Server/WebSocketHub.cs`: `/ws` JSON protocol used by the dashboard and overlay.
+- `Chat/`, `Music/`: Twitch/TikTok chat, avatars, stats, and the mpv-based request queue.
+- `web/`: React/TypeScript dashboard source. `npm run build` writes to `wwwroot/`.
+- `wwwroot/`: built dashboard and public files served by the backend (generated; not committed).
+- `Assets/`: app icon plus synced copies of the public static files. `MainForm` reads `Assets/app.ico`.
+- `references/`: design source files used while building the dashboard.
+- `docs/`: screenshots used in this README.
+- `THIRD-PARTY-NOTICES.md`, `licenses/`: notices for the bundled `mpv` and `yt-dlp` builds.
+- `tools/`: local `mpv` and `yt-dlp` binaries; not committed, copied into release builds.
+- `Config.json`: settings template; publish-only so a developer's debug config is not overwritten.
+- `version.txt` / `version.json`: current version and the update manifest served from `main`.
 
 ## Requirements
 
@@ -71,10 +71,10 @@ dotnet publish WebView2DarkWindow.csproj -c Release -o dist
 
 `dist` contains:
 
-- `StreamerHub.exe` — self-contained, single-file, `win-x64`.
-- `wwwroot/` — dashboard, overlay, icons. Must stay next to the exe.
+- `StreamerHub.exe`: self-contained, single-file, `win-x64`.
+- `wwwroot/`: dashboard, overlay, icons. Must stay next to the exe.
 - `Assets/`, `Config.json`, `version.txt`.
-- `tools/` — bundled `mpv` and `yt-dlp` (required for music).
+- `tools/`: bundled `mpv` and `yt-dlp` (required for music).
 
 `build.bat` does the web build and publish in one step.
 
@@ -105,7 +105,7 @@ For a local-only feed during development, upload nothing and pass `-BaseUrl http
 
 ## Configuration
 
-`Config.json` lives next to the exe. On first run it is created from defaults if missing.
+`Config.json` lives next to the exe. The app creates it from defaults if missing.
 
 Running from source rewrites the tracked `Config.json`. Keep your channel names and keys out of commits (or use a local copy when developing).
 
