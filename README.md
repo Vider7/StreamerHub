@@ -38,6 +38,7 @@ Existing installs update through the built-in updater (`Settings → Updates`) o
 - `references/` — design source files used while building the dashboard.
 - `docs/` — screenshots used in this README.
 - `THIRD-PARTY-NOTICES.md`, `licenses/` — notices for the bundled `mpv` and `yt-dlp` builds.
+- `tools/` — local `mpv` and `yt-dlp` binaries; not committed, copied into release builds.
 - `Config.json` — settings template; publish-only so a developer's debug config is not overwritten.
 - `version.txt` / `version.json` — current version and the update manifest served from `main`.
 
@@ -46,6 +47,7 @@ Existing installs update through the built-in updater (`Settings → Updates`) o
 - Windows 10/11.
 - WebView2 Runtime (Evergreen). The app bundles .NET and its NuGet dependencies, but the browser runtime is a separate Windows component.
 - Music helpers `mpv` and `yt-dlp` ship in `tools/` with the release; they are optional only when building with `release.ps1 -NoTools`.
+- To build from source, put `mpv` and `yt-dlp` in `tools\` (copy them from a release zip). The app runs without them, but requests stay off.
 - To build from source: .NET 9 SDK and Node.js 20+.
 
 ## Run from source
