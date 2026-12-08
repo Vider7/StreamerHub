@@ -13,6 +13,10 @@
       "Debloated logs: less noise, same useful detail.",
       "Liked songs now scroll, so the full list is reachable."
     ],
+    "2.0.1": [
+      "Music tools (mpv and yt-dlp) are bundled with the download again, so requests work on a fresh install.",
+      "Existing installations keep their current tools and update them only from the release archive."
+    ],
     "default": []
   }
 }

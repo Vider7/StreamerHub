@@ -4,6 +4,11 @@
 #   .\release.ps1 -Version 2.0.1  bump to a specific version
 #   .\release.ps1 -BaseUrl https://example.com/feed
 #                                 override the asset base url
+#   .\release.ps1 -NoTools        build an app-only zip (music stays off until
+#                                 mpv + yt-dlp are added to tools\)
+#
+# The zip includes tools\mpv and tools\yt-dlp by default so a fresh install
+# can play requests without extra downloads.
 #
 # Output:
 #   release\StreamerHub-win-x64.zip   the artifact to upload / serve
@@ -21,7 +26,7 @@ param(
     [string]$Version = "",
     [string]$BaseUrl = "",
     [switch]$SkipWeb,
-    [switch]$WithTools,
+    [switch]$NoTools,
     [switch]$NoDeploy
 )
 
@@ -68,11 +73,18 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 $exe = Join-Path $stage "StreamerHub.exe"
 if (-not (Test-Path $exe)) { throw "publish produced no StreamerHub.exe" }
 
-if (-not $WithTools) {
-    # tools are optional and large; existing installs keep theirs because the
-    # updater only copies files that are present in the archive.
-    $tools = Join-Path $stage "tools"
+$tools = Join-Path $stage "tools"
+if ($NoTools) {
+    # Intentional app-only build. Fresh installs will have no music until
+    # mpv + yt-dlp are placed in tools\ next to the exe.
     if (Test-Path $tools) { Remove-Item $tools -Recurse -Force }
+}
+else {
+    $mpv = Join-Path $tools "mpv\mpv.exe"
+    $ytdlp = Join-Path $tools "yt-dlp.exe"
+    if (-not (Test-Path $mpv) -or -not (Test-Path $ytdlp)) {
+        throw "release needs tools\mpv\mpv.exe and tools\yt-dlp.exe (or pass -NoTools)"
+    }
 }
 
 Step "zip"

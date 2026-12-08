@@ -14,14 +14,14 @@ v2 replaces the old tray + browser shell with a native WebView2 window. The back
 
 Windows 10/11 and the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) are required. The runtime is already installed on most up-to-date systems.
 
-Music requests need `mpv` and `yt-dlp`. Put them in `tools/` next to the exe, or set `Music.MpvPath` / `Music.YtDlpPath` in `Config.json`. Everything else works without them.
+Music requests need `mpv` and `yt-dlp`. The release zip includes both in `tools/`, so a fresh install can play requests right away. To use different builds, put them in `tools/` or set `Music.MpvPath` / `Music.YtDlpPath` in `Config.json`.
 
 ## Upgrading from v1.21.1
 
 Existing installs update through the built-in updater (`Settings → Updates`) or by downloading the v2 zip and extracting it over the old install folder after quitting the app.
 
 - `Config.json` is preserved. Channel, Twitch/TikTok credentials, music settings, theme, queue, likes, and last position carry over.
-- `tools/` is not in the release zip. Keep your existing `tools/` folder.
+- `tools/` is included in the release zip. The updater copies the bundled `tools/` over the old folder; paths set in `Config.json` still win.
 - The tray icon and browser tab are gone. StreamerHub opens its own desktop window.
 - If the update check does not show v2 immediately, use `Check now` in `Settings → Updates`.
 
@@ -37,6 +37,7 @@ Existing installs update through the built-in updater (`Settings → Updates`) o
 - `Assets/` — app icon plus synced copies of the public static files. `MainForm` reads `Assets/app.ico`.
 - `references/` — design source files used while building the dashboard.
 - `docs/` — screenshots used in this README.
+- `THIRD-PARTY-NOTICES.md`, `licenses/` — notices for the bundled `mpv` and `yt-dlp` builds.
 - `Config.json` — settings template; publish-only so a developer's debug config is not overwritten.
 - `version.txt` / `version.json` — current version and the update manifest served from `main`.
 
@@ -44,7 +45,7 @@ Existing installs update through the built-in updater (`Settings → Updates`) o
 
 - Windows 10/11.
 - WebView2 Runtime (Evergreen). The app bundles .NET and its NuGet dependencies, but the browser runtime is a separate Windows component.
-- For music: `mpv` and `yt-dlp` in `tools/` (or configured paths). Both are optional.
+- Music helpers `mpv` and `yt-dlp` ship in `tools/` with the release; they are optional only when building with `release.ps1 -NoTools`.
 - To build from source: .NET 9 SDK and Node.js 20+.
 
 ## Run from source
@@ -71,7 +72,7 @@ dotnet publish WebView2DarkWindow.csproj -c Release -o dist
 - `StreamerHub.exe` — self-contained, single-file, `win-x64`.
 - `wwwroot/` — dashboard, overlay, icons. Must stay next to the exe.
 - `Assets/`, `Config.json`, `version.txt`.
-- `tools/` — only if `tools/` exists when publishing.
+- `tools/` — bundled `mpv` and `yt-dlp` (required for music).
 
 `build.bat` does the web build and publish in one step.
 
@@ -83,7 +84,7 @@ dotnet publish WebView2DarkWindow.csproj -c Release -o dist
 .\release.ps1 -Version 2.0.1
 ```
 
-It publishes to `release\stage`, writes `release\StreamerHub-win-x64.zip` + `release\version.json` (also mirrored to the repo root), and copies both into `dist\feed`. Asset URLs default to:
+It publishes to `release\stage`, writes `release\StreamerHub-win-x64.zip` + `release\version.json` (also mirrored to the repo root), and copies both into `dist\feed`. The zip includes `tools\mpv` and `tools\yt-dlp` by default; pass `-NoTools` for an app-only build. Asset URLs default to:
 
 ```
 https://github.com/Vider7/StreamerHub/releases/download/v<version>
@@ -96,7 +97,7 @@ To ship a release:
 3. Commit and push the updated `version.txt` and `version.json` to `main`.
 4. Check `https://raw.githubusercontent.com/Vider7/StreamerHub/main/version.json` points at the new asset.
 
-Ship the release assets before (or immediately after) the manifest commit. The installed updater reads `main/version.json`, verifies the SHA-256, stages the zip, and swaps files after the user approves. `Config.json`, `tools/`, logs, cookies, and `~updates` are left alone.
+Ship the release assets before (or immediately after) the manifest commit. The installed updater reads `main/version.json`, verifies the SHA-256, stages the zip, and swaps files after the user approves. `Config.json`, cookies, logs, and `~updates` are left alone; other files in the archive, including `tools/`, are replaced.
 
 For a local-only feed during development, upload nothing and pass `-BaseUrl http://127.0.0.1:51324/feed`; the backend serves `dist\feed` at `/feed`.
 
@@ -131,10 +132,10 @@ Common tasks:
 
 ## Known gaps
 
-- `mpv.exe` and `yt-dlp.exe` are not bundled.
+- Bundled `mpv` and `yt-dlp` come from `tools/` in the build folder. Update them by replacing those files before running `release.ps1`; they are not downloaded automatically.
 - WebView2 Runtime is not bootstrapped by an installer (there is no installer yet).
 - The server does not echo the WebSocket close frame; clients may log a close-handshake warning after an intentional disconnect.
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`. Bundled music tools keep their own licenses; see `THIRD-PARTY-NOTICES.md`.

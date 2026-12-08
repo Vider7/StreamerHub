@@ -125,7 +125,7 @@ Dials: **ENERGY 2 / RHYTHM 2 / MOTION 1**. Confident but quiet; bays whose densi
 
 Development builds copy `wwwroot`, `Assets`, and `version.txt` into the output. `Config.json` is publish-only so debug runs keep their own settings.
 
-Release publish is self-contained and single-file for `win-x64`. All content that the running exe reads from disk (`wwwroot`, `Assets`, `Config.json`, `version.txt`, optional `tools`) is marked `ExcludeFromSingleFile` and stays as folders/files next to `StreamerHub.exe`. This keeps the output tidy without rewriting static-file serving or the updater's swap logic.
+Release publish is self-contained and single-file for `win-x64`. All content that the running exe reads from disk (`wwwroot`, `Assets`, `Config.json`, `version.txt`, bundled `tools`) is marked `ExcludeFromSingleFile` and stays as folders/files next to `StreamerHub.exe`. This keeps the output tidy without rewriting static-file serving or the updater's swap logic.
 
 ```
 npm run build                       # web/ -> wwwroot/
@@ -134,7 +134,7 @@ dotnet publish WebView2DarkWindow.csproj -c Release -o dist
 
 ## Remaining work
 
-1. **Music helpers.** Add an installer or documented step that places `mpv.exe` and `yt-dlp.exe` in `tools/`. `tools/**` is copied conditionally, but no tools ship in the repo.
+1. **Music helper updates.** `mpv` and `yt-dlp` are bundled from `tools/` at release time. There is no automatic updater for them; replace the binaries before running `release.ps1` when a new build is needed. `release.ps1 -NoTools` produces a lean app-only zip.
 2. **WebView2 Runtime bootstrap.** Published output does not install the Evergreen runtime. Add a bootstrapper or a fixed-runtime distribution if deploying to clean machines.
 3. **Global media keys.** Wired in `BackendHost` (play/pause, next, previous); `MediaKeys` skips any key another app already grabbed.
 4. **WebSocket close handshake.** The server currently drops the peer without echoing the close frame; harmless for data but noisy in clients.
