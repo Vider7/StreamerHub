@@ -151,6 +151,7 @@ export type HubState = {
   theme: string;
   themeColor: string | null;
   cbmode: string;
+  whatsNewVersion: string | null;
 };
 
 const emptyState: HubState = {
@@ -177,6 +178,7 @@ const emptyState: HubState = {
   theme: "",
   themeColor: null,
   cbmode: "off",
+  whatsNewVersion: null,
 };
 
 let chatSeq = 0;
@@ -184,13 +186,9 @@ let noticeSeq = 0;
 
 function nowTime() {
   const d = new Date();
-  return (
-    d.getHours().toString().padStart(2, "0") +
-    ":" +
-    d.getMinutes().toString().padStart(2, "0") +
-    ":" +
-    d.getSeconds().toString().padStart(2, "0")
-  );
+  const h = d.getHours() % 12 || 12;
+  const m = d.getMinutes().toString().padStart(2, "0");
+  return h + ":" + m + (d.getHours() >= 12 ? "pm" : "am");
 }
 
 export function useHub() {
@@ -248,12 +246,19 @@ export function useHub() {
       switch (msg.type) {
         case "init": {
           const i = msg as Record<string, unknown>;
+          const ver = ((i.update as UpdateInfo) ?? {}).current || "";
+          const seen = localStorage.getItem("sh.seenVersion") || "";
           if (localStorage.getItem("sh.updating") === "1") {
             localStorage.removeItem("sh.updating");
+            if (ver) localStorage.setItem("sh.pendingWhatsNew", ver);
             window.location.reload();
             break;
           }
           localStorage.removeItem("sh.updating");
+          const pending = localStorage.getItem("sh.pendingWhatsNew") || "";
+          const showWhatsNew = !!ver && pending === ver; // only after an in-app update refresh
+          if (pending) localStorage.removeItem("sh.pendingWhatsNew");
+          if (ver && !seen && !showWhatsNew) localStorage.setItem("sh.seenVersion", ver);
           setState({
             connected: true,
             applying: false,
@@ -280,6 +285,7 @@ export function useHub() {
             theme: typeof i.theme === "string" ? (i.theme as string) : "",
             themeColor: typeof i.themeColor === "string" ? (i.themeColor as string) : null,
             cbmode: typeof i.cbmode === "string" ? (i.cbmode as string) : "off",
+            whatsNewVersion: showWhatsNew ? ver : null,
           });
           break;
         }
@@ -442,9 +448,17 @@ export function useHub() {
           });
           break;
         }
-        case "update":
-          setState((s) => ({ ...s, update: msg as unknown as UpdateInfo }));
+        case "update": {
+          const update = msg as unknown as UpdateInfo;
+          if (update.status === "error") {
+            // A failed install never sends init, so drop the overlay flag here.
+            localStorage.removeItem("sh.updating");
+            setState((s) => ({ ...s, update, applying: false }));
+          } else {
+            setState((s) => ({ ...s, update }));
+          }
           break;
+        }
         case "pong":
           lastPong = Date.now();
           break;
@@ -478,5 +492,10 @@ export function useHub() {
     };
   }, []);
 
-  return { state, send };
+  const dismissWhatsNew = (version: string) => {
+    localStorage.setItem("sh.seenVersion", version);
+    setState((s) => ({ ...s, whatsNewVersion: null }));
+  };
+
+  return { state, send, dismissWhatsNew };
 }

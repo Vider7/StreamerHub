@@ -1,0 +1,18 @@
+﻿{
+  "versions": {
+    "2.0.0": [
+      "StreamerHub now runs in its own native window instead of a tray icon and browser tab.",
+      "New dashboard: the whole UI has been reworked around the studio-deck look.",
+      "Overlay rebuilt: the song timeline now shows progress through the current track.",
+      "Updated app and window logo.",
+      "Settings now has a dedicated Updates tab.",
+      "Credits tab updated.",
+      "Chat now shows TikTok and Twitch logos instead of text tags.",
+      "Better reconnect logic for chat, the websocket, and playback.",
+      "Lower memory use and general performance tuning.",
+      "Debloated logs: less noise, same useful detail.",
+      "Liked songs now scroll, so the full list is reachable."
+    ],
+    "default": []
+  }
+}

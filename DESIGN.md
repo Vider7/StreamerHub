@@ -1,61 +1,141 @@
-# Design direction
+# Design
 
-Product: a desktop companion for a streamer who runs, a multistreaming musician, one Twitch + one TikTok.
-Job of the screen: monitor both chats, watch live numbers, and run the request-driven music in one window.
+This document records how the WebView2 desktop app is put together, what was carried over from the v1 app, and what is still outstanding.
 
-Reading this as: a live companion dashboard for a musician who streams, dark and quiet so the stream stays the focal point, dial ENERGY 2 / RHYTHM 2 / MOTION 1.
+## Goal and shape
 
-## Identity
+Original StreamerHub runs an ASP.NET backend on the desktop, opens the dashboard in the default browser, and lives in the system tray. This project keeps the backend and dashboard but replaces the tray/browser shell with one native window:
 
-- Tool used for hours under a bright display (OBS, editor, game). It must sit in the background: calm, read in a glance, quick to check.
-- Personality: quiet utility with one colored voice (the accent), like a broadcast rack that is never the show itself.
+```
+StreamerHub.exe
+├─ Program.cs             process entry, args, single instance, app lifetime
+├─ MainForm (WebView2)    UI shell, loads http://127.0.0.1:<port>
+└─ BackendHost            Kestrel + services + WebSocket hub
+```
 
-## Dials
+There is one process. `Application.Run` owns the UI thread; Kestrel and chat/music workers use background threads. Events that must touch the UI (`QuitRequested`, `RestartRequested`) are marshalled with `MainForm.BeginInvoke`; calling `Application.Exit()` from a worker thread is not reliable.
 
-- ENERGY 2: no hero moves, no gradients. Flat surfaces, but crafted: custom scrollbars and slider, stat grids divided by hairlines with one raised focal tile, a slightly louder hello than a bare rack.
-- RHYTHM 2: three columns, predictable placement, with deliberate breaks: the LIVE viewers tile is the filled focal tile, and LIVE + NOW PLAYING carry the orange live-dot gesture. Uniform where the streamer re-finds numbers, accented where the eye should go.
-- Panels are a fixed rack; the streamer drags a panel by its title bar to reorder chat/stats/music any way, persisted in Config.json. Free drag on a three-slot grid keeps the rack predictable while letting the streamer dock what they watch most to the left.
-- Queue rows drag to reorder; the divider above the activity feed drags vertically to resize it, remembered per browser.
-- The playback state never lies: with nothing loaded the player reads STOPPED, paused reads PAUSED, and errors advance the queue. Sound never comes from the page: a background mpv subprocess owns the audio so OBS captures it as its own app, and the dashboard is a remote control (R-04).
-- The next song preloads fully to local disk while the current plays (the radio pick is chosen before the current ends, not after), and the transition serves from disk, so tracks start with no gap.
-- The transport is previous / play-pause / skip, on screen and on the keyboard media keys (mpv leaves media keys alone so every press flows through the queue); scrubbing is done on the timeline bar (drag or arrow keys), never with a back-10 button (R-26).
-- Album art is decorative: never draggable or selectable, with a flat ♪ fallback tile (R-27).
-- A slim 10-band EQ and a loudness switch sit under the player, applied through mpv's audio filters and saved in Config.json.
-- MOTION 1: static except cursor/hover state changes. Drag uses the native drag glow only on hover and a drop-target outline.
-- Chat reads newest-first (newest on top), matching how the streamer watches the feed.
+## Port mapping from `StreamerHub-main`
 
-## Palette
+| Original | Here | Note |
+|---|---|---|
+| `StreamerHub/Server/Program.cs` | `Program.cs` + `Server/BackendHost.cs` | Static host moved into an instance; browser/tray launching removed. |
+| `StreamerHub/Server/TrayApp.cs` | `Desktop/MainForm.cs` | Native WebView2 window instead of tray + default browser. |
+| `StreamerHub/Server/UpdateService.cs` | `Server/UpdateService.cs` | Copied; wired to the backend and window exit. |
+| `StreamerHub/Server/WebSocketHub.cs` | same | Port-specific WS framing fix kept; updater/restart messages added. |
+| `web/` | `web/` | Synced to the newer source: amber theme and update chip. |
+| `StreamerHub.csproj` | `WebView2DarkWindow.csproj` | net9, WebView2, self-contained single-file publish, external content folders. |
 
-Brand the streamer chose: orange, purple, black.
+The chat and music classes were carried over with only the amber color changes. The target's WebSocket reassembly loop (`MemoryStream`, `EndOfMessage`, 256 KB cap) is intentional and must not be replaced with the original single-read version.
 
-- Base: #0A0A0C (window, black). Panels: #121014. Raised: #1A181D. Borders: #2B2535. Hairlines: #1C1822.
-- Text primary: #E7E4EC (warm white). Text dim: #9C95A8 (passes WCAG AA on panel, ratio ~6:1).
-- Accent orange: #FF9F1C. Secondary purple: #A06BFF. Both pass AA on black.
-- Platform tags: Twitch = purple #A06BFF, TikTok = red #FE2C55, bot = lavender. Both brand colors pass AA on black.
-- Functional status only, kept to tiny dots/badges (not brand): ok #2EBD85, warn #F5A524, bad #E5484D.
-- Why: the black base keeps the window invisible next to OBS output; orange is the accent that means "active, live, do this now"; purple and red carry the two platform identities in their own lanes so they never compete (R-29).
+## Startup and lifetime
 
-## Typography
+1. `Main` handles `--apply-update` first and returns; that invocation is the updater helper, not the app.
+2. `Log.Init`, then a named mutex `Global\StreamerHub.Desktop` enforces one instance. `--restart` lets a new copy wait for and take over the old instance. Takeover only kills processes in `AppPaths.BaseDir`; another install is left alone.
+3. `BackendHost.StartAsync` loads `Config.json`, resolves the port (`Config.Port`, `--port=`, then a free-port fallback), starts mpv players, chat services, updater, and Kestrel.
+4. `MainForm` is created after the host start so the URL is known, then `Application.Run(form)` begins the message loop.
+5. Quit (window close or updater) marshals `Application.Exit()` to the UI thread; `Main` continues to `StopAsync`/`DisposeAsync`, which saves config and last-played position, closes sockets, and stops services.
+6. Restart launches the same exe with `--restart`, then requests UI exit after a short delay. The new copy waits for the mutex to be released.
 
-- Segoe UI everywhere. Reason: native Windows face, crisp at 12-13px live read-out sizes, familiar to the friend, matches the reference tool identity.
-- Uppercase micro labels with 1.2 tracking on section heads only. Reason: consistent with the reference overlay identity, marks these as instrument read-outs (counters, status) not prose. (R-06)
-- Mono reserved for nothing decorative.
+## HTTP and WebSocket contract
 
-## Components
+Kestrel binds loopback by default, or `0.0.0.0` when `AllowNetwork` is true. Routes:
 
-- Flats: no glow, no shadows; elevation shown only by border color (R-12, R-13).
-- Corner radius: 10px on panels, 8px on buttons and inputs, 6px on list rows and controls; round surfaces are reserved for the live/status dots and the circular play button. Nothing else is pill-shaped (R-11).
-- Icons are Font Awesome, bundled locally via npm (no CDN, the dashboard works offline). Reason: owner chose FA as the single icon language; transport uses the slimmed treatment (smaller, dim idle) so it stays quiet (R-04, R-31).
-- TikTok fanclub badges render next to member names, using the badge image TikTok sends for their club level. Reason: the streamer asked to see club stickers at a glance; only members get one (R-23, R-31).
-- One accent at a time: the active filter tab, primary action, live status, progress bar, bot tag (R-29).
-- Per-user chat colors stay inside the family: muted oranges, ambers, mauves, lavenders, plums. Cohesion with the theme, no rainbow; red is never used for a user so the TikTok tag owns it.
-- Album art: the playing song shows a square cover tile; small tiles in queue and search rows. Fallback is a flat ♪ tile, never a broken image (R-27).
-- The seek bar is a timeline, not a dial: drag it to scrub, arrow keys nudge 5s, and reopening the page shows the live position reported by the background player (R-26).
-- Clear chat is destructive, so it needs a confirm: the button fills while the pointer (or Enter/Space) is held and only then fires (R-28, R-32).
-- No text selection anywhere except where copying is useful: the chat feed, the song title, and text inputs. Controls and readouts never highlight like text (R-26).
+- `GET /api/health` — liveness probe.
+- `GET /api/stream/{id}` — audio stream for mpv.
+- `GET /api/thumb/{id}`, `GET /api/translate` — dashboard helpers.
+- `GET /` and static files — built `wwwroot`.
+- `/ws` — JSON messages.
 
-## Do not
+The first `/ws` message is `init` with `app`, `music`, `chat`, `activity`, `stats`, `conn`, `setup`, `account`, `theme`, `themeColor`, `cbmode`, and `update`. Later messages are events (`music`, `chat`, `notice`, `theme`, `update`, ...). The dashboard sends typed messages such as `search`, `play`, `config`, `restart`, and `update`.
 
-- No gradients, no orbs, no grid backgrounds, no left color stripes that carry no state (R-01, R-07).
-- No decorative emoji, no arrows on buttons for decoration (R-04, R-08).
-- No fake numbers: every counter is wired to real events or reads the platform's reported values.
+`update/restart` are accepted only from loopback peers, even when LAN access is enabled, because they can replace or terminate the app. Other dashboard actions remain available to remotes by design.
+
+## Updater flow
+
+1. `UpdateService.Start()` checks the configured feed after a short delay and periodically afterwards. Status changes are broadcast as `type:"update"`.
+2. The dashboard's Settings → Updates tab calls `send({type:"update",action:"check"|"apply"})`.
+3. For `apply`, the hub first checks `Updater.Ready`. If no staged release exists, it broadcasts `status:"error"` and a notice; it does not show the installing overlay.
+4. On a real apply, the hub broadcasts "installing update...", the client sets `sh.updating` and shows the overlay, and `ApplyNow()` pauses playback and starts the staged exe with `--apply-update <appDir> <version>`.
+5. `QuitRequested` closes the window through the UI thread. The helper waits for old instances in this install directory to exit, swaps `StreamerHub.exe` first, copies the rest of the tree (skipping `Config.json`, logs, cookies, `~updates`), drops stale hashed assets, and relaunches.
+6. `ApplyNow` revalidates the staged exe before clearing the ready state and restores readiness if starting the helper fails. Any failure broadcasts `status:"error"`; `web/src/hub.ts` clears `sh.updating` and `applying` so the overlay cannot stick.
+
+The updater reads the manifest at `https://raw.githubusercontent.com/Vider7/StreamerHub/main/version.json`. `release.ps1` writes `release\StreamerHub-win-x64.zip` + `release\version.json` and copies both into `dist\feed` for local testing. Asset URLs default to the GitHub release tag for the version being built: `https://github.com/Vider7/StreamerHub/releases/download/v<version>`. Upload both files to that tag, then commit `version.txt` and `version.json` to `main`. For local-only testing, pass `-BaseUrl http://127.0.0.1:51324/feed` and set `Updater.Feed` to `http://127.0.0.1:51324/feed/version.json`.
+
+## Theme
+
+Amber (`#ff9f1c`) is the default named theme. It appears in:
+
+- CSS tokens and the RGB cycle in `web/src/index.css`
+- Dashboard theme list, picker presets, and CVD defaults in `web/src/App.tsx`
+- Overlay theme table and default accent in `web/public/overlay.html`
+- Icon and manifest colors
+- Chat palette and activity colors in `Chat/`
+- Server defaults and theme validation in `Server/Config.cs` / `Server/WebSocketHub.cs`
+
+The server persists the shared theme and the overlay follows it over `/ws`. Unknown saved themes fall back to amber; `custom` survives when a valid hex color is present.
+
+## Visual direction
+
+Working name: **studio deck**. The dashboard is a live control surface, not a marketing page. It should read like hardware: graphite bays, amber signal lamps, condensed instrumentation type, physical key controls.
+
+Dials: **ENERGY 2 / RHYTHM 2 / MOTION 1**. Confident but quiet; bays whose density follows their content; motion only as state feedback.
+
+### Identity
+
+- Amber (`#ff9f1c`) is the house signal color. It marks action, focus, and live state, never a background wash.
+- One accent at a time. Rose, mint, violet, blue, custom, and rgb themes swap it through tokens. New surfaces must use `var(--accent)` plus `color-mix`, never a hardcoded amber.
+- Platform logos carry their own brand color; avoid recoloring or tinting them with the accent.
+- Dark is deliberate. This window sits beside a stream, inside OBS captures, and often on a second monitor at night. It is not dark "because tech".
+
+### Type
+
+- Display: Bahnschrift (Windows condensed industrial), fallbacks Segoe UI Variable Display, Segoe UI. Used for the wordmark, panel titles, and stat values. The music deck reads in the body face. Native font, so the shell stays offline-safe.
+- Body: Segoe UI Variable Text, Segoe UI.
+- Numerals: Cascadia Mono / Consolas with tabular figures.
+- Micro labels stay uppercase at 0.8 to 1.2px tracking; sentences stay sentence case.
+
+### Materials
+
+- Bays: `#101014` over `#08080a`, 1px `#2a2630` hairline, 12px radius, an inset top light at 4 percent white, and a soft shadow only to lift the bay off the shell. No glow on panels.
+- Header strips sit one step up (`#15131a`) with a hairline; the content area stays flat.
+- LEDs are the only emissive elements, and only for a healthy connection.
+- The seek rail carries 8 percent tick marks so its scale is readable; the fill is the only large amber mass in the music bay.
+
+### Layout
+
+- Topbar 56px: wordmark left, connection ports right, hairline below.
+- Each panel header is 40px: title left, count and controls right.
+- Stats are readout cells in a two-column grid: label above, large tabular value.
+- Music is a deck: cover art, title, artist, state lamp, ticked rail, transport keys, volume fader.
+- Chat is a log: fixed time gutter, platform tag, user, message.
+- At 980px and below, one bay at a time behind the burger. At 640px and below, touch targets are at least 44px, and transport and strips wrap instead of shrinking.
+
+### Motion
+
+120 to 180ms color and transform feedback on hover, press, and state change. No entrance animations. Non-essential motion stops under `prefers-reduced-motion: reduce`.
+
+### Constraints
+
+- No webfonts and no new image assets.
+- Every existing control and data binding stays. Restyling is additive; behavior does not change.
+- WCAG AA: 4.5:1 for normal text, 3:1 for large text and UI boundaries.
+
+## Build and publish
+
+Development builds copy `wwwroot`, `Assets`, and `version.txt` into the output. `Config.json` is publish-only so debug runs keep their own settings.
+
+Release publish is self-contained and single-file for `win-x64`. All content that the running exe reads from disk (`wwwroot`, `Assets`, `Config.json`, `version.txt`, optional `tools`) is marked `ExcludeFromSingleFile` and stays as folders/files next to `StreamerHub.exe`. This keeps the output tidy without rewriting static-file serving or the updater's swap logic.
+
+```
+npm run build                       # web/ -> wwwroot/
+dotnet publish WebView2DarkWindow.csproj -c Release -o dist
+```
+
+## Remaining work
+
+1. **Music helpers.** Add an installer or documented step that places `mpv.exe` and `yt-dlp.exe` in `tools/`. `tools/**` is copied conditionally, but no tools ship in the repo.
+2. **WebView2 Runtime bootstrap.** Published output does not install the Evergreen runtime. Add a bootstrapper or a fixed-runtime distribution if deploying to clean machines.
+3. **Global media keys.** Wired in `BackendHost` (play/pause, next, previous); `MediaKeys` skips any key another app already grabbed.
+4. **WebSocket close handshake.** The server currently drops the peer without echoing the close frame; harmless for data but noisy in clients.
+5. **Pre-existing compiler note.** `Server/BackendHost.cs:313` reports CS1998 (`async` without `await`). Cosmetic, but can be cleaned up.

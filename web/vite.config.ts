@@ -12,7 +12,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: "../StreamerHub/wwwroot",
+    outDir: "../wwwroot",
     emptyOutDir: true,
   },
 });

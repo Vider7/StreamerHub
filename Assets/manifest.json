@@ -1,0 +1,13 @@
+{
+  "name": "StreamerHub",
+  "short_name": "StreamerHub",
+  "description": "Both chats, live numbers, and viewer song requests in one tab.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#08080a",
+  "theme_color": "#08080a",
+  "icons": [
+    { "src": "./icon-mark-256.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }
+  ]
+}

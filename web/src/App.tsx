@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { useHub, TrackResultShape, Track, TrackNote, Music, UpdateInfo, AppInfo, AccountInfo } from "./hub";
 import { fmt, fmtClock } from "./format";
 import { cvdPalette, resolveCvd, seenAs, isHex6 } from "./cvd";
@@ -23,7 +24,7 @@ const M_PANELS = [
 const KNOWN_THEMES = new Set(["amber", "rose", "mint", "violet", "blue", "rgb", "custom"]);
 
 // All tabs on all screens: remotes read/write the same server state.
-const SETTING_TABS = (["music", "chat", "themes", "network", "logs", "credits"] as const);
+const SETTING_TABS = (["music", "chat", "themes", "network", "updates", "logs", "credits"] as const);
 
 let dragGhost: HTMLElement | null = null;
 let dragKind: "panel" | "queue" | null = null;
@@ -39,8 +40,50 @@ function moveLayout(order: string, from: string, to: string): string {
   return cur.join("");
 }
 
+type WhatsNewMap = { versions?: Record<string, string[]> };
+
+function WhatsNewModal({ version, onClose }: { version: string; onClose: () => void }) {
+  const [items, setItems] = React.useState<string[] | null>(null);
+  React.useEffect(() => {
+    let dead = false;
+    fetch("./whatsnew.json", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: WhatsNewMap | null) => {
+        if (dead) return;
+        const v = data?.versions ?? {};
+        const list = v[version] ?? v["default"] ?? null;
+        const clean = Array.isArray(list) ? list.map(String).filter((s) => s.trim().length > 0) : [];
+        if (clean.length === 0) { onClose(); return; } // nothing to show -> don't stick pending
+        setItems(clean);
+      })
+      .catch(() => { if (!dead) onClose(); }); // fail closed: don't stick pending
+    return () => { dead = true; };
+  }, [version, onClose]);
+  return (
+    <Overlay show={true} label="What's new" onBackdrop={onClose}>
+      <div className="modal whatsnew-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <span className="modal-title">What's New!</span>
+          <button className="modal-close" onClick={onClose} aria-label="close"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+        </div>
+        <div className="modal-body">
+          <p className="whatsnew-ver">v{version}</p>
+          {!items ? <p className="hint">Loading...</p> : (
+            <ul className="whatsnew-list">
+              {items.map((it, i) => <li key={i}>{it}</li>)}
+            </ul>
+          )}
+          <div className="modal-actions">
+            <button className="btn" onClick={onClose}>Got it</button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 export default function App() {
-  const { state, send } = useHub();
+  const { state, send, dismissWhatsNew } = useHub();
   const layout = state.layout || "CSM";
   const [over, setOver] = React.useState<string | null>(null);
 
@@ -65,18 +108,12 @@ export default function App() {
       const src = e.currentTarget as HTMLElement;
       const panel = src.closest(".panel") as HTMLElement | null;
       if (!panel) return;
-      const ghost = panel.cloneNode(true) as HTMLElement;
-      const panelRect = panel.getBoundingClientRect();
-      const grabRect = src.getBoundingClientRect();
-      ghost.style.position = "fixed";
-      ghost.style.left = "-10000px";
-      ghost.style.top = "-10000px";
-      ghost.style.width = panelRect.width + "px";
-      ghost.style.pointerEvents = "none";
-      ghost.style.boxShadow = "0 14px 44px rgba(0,0,0,0.55)";
+      const ghost = document.createElement("div");
+      ghost.className = "drag-ghost";
+      ghost.textContent = panel.querySelector(".strip-title")?.textContent?.trim() || "panel";
       document.body.appendChild(ghost);
       dragGhost = ghost;
-      e.dataTransfer.setDragImage(ghost, grabRect.left - panelRect.left + grabRect.width / 2, grabRect.height / 2);
+      e.dataTransfer.setDragImage(ghost, 24, 16);
     },
     onDragEnd: () => {
       dragKind = null;
@@ -170,7 +207,7 @@ export default function App() {
   React.useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = theme;
-    for (const k of ["--accent", "--accent-hover", "--accent-down", "--tw", "--tt", "--green", "--red"])
+    for (const k of ["--accent", "--accent-hover", "--accent-down", "--accent-ink", "--tw", "--tt", "--green", "--red"])
       root.style.removeProperty(k);
     document.getElementById("sh-cb-rgb")?.remove();
     if (cbMode === "off") {
@@ -178,6 +215,7 @@ export default function App() {
         root.style.setProperty("--accent", accent);
         root.style.setProperty("--accent-hover", shade(accent, 22));
         root.style.setProperty("--accent-down", shade(accent, -18));
+        root.style.setProperty("--accent-ink", readableInk(accent));
       }
       return;
     }
@@ -191,6 +229,7 @@ export default function App() {
       root.style.setProperty("--accent", p.accent);
       root.style.setProperty("--accent-hover", p.hover);
       root.style.setProperty("--accent-down", p.down);
+      root.style.setProperty("--accent-ink", readableInk(p.accent));
     } else {
       // The CSS animation drives --accent for rgb; override its keyframes with
       // converted stops. A later @keyframes definition wins over index.css.
@@ -288,15 +327,10 @@ export default function App() {
             <i className="fa-solid fa-bars" aria-hidden="true" />
           </button>
         )}
-        <div className="brand">
-          <span className="brand-dot" aria-hidden="true" />
-          <span className="brand-name">{appName}</span>
-          <span className="brand-sub">live dashboard</span>
-        </div>
+        <div className="brand" aria-hidden="true" />
         <div className="topmeta">
           <ConnChip label="TW" ok={state.conn?.twitch.ok} detail={state.conn?.twitch.detail} />
           <ConnChip label="TT" ok={state.conn?.tiktok.ok} detail={state.conn?.tiktok.detail} />
-          {!IS_REMOTE && <UpdateChip update={state.update} send={send} />}
         </div>
         {isNarrow && menuRender && (
           <>
@@ -391,9 +425,14 @@ export default function App() {
           onAccent={pickAccent}
           cbMode={cbMode}
           onCbMode={pickCbMode}
+          update={state.update}
           onClose={() => setSettingsOpen(false)}
         />
       </Overlay>
+
+      {state.whatsNewVersion && !IS_REMOTE && (
+        <WhatsNewModal version={state.whatsNewVersion} onClose={() => dismissWhatsNew(state.whatsNewVersion!)} />
+      )}
       <Overlay show={state.applying} label="installing update" role="alert">
         <div className="modal">
           <div className="modal-head"><span className="modal-title">installing update</span></div>
@@ -413,42 +452,7 @@ function ConnChip({ label, ok, detail }: { label: string; ok?: boolean; detail?:
   );
 }
 
-function UpdateChip({ update, send }: { update: UpdateInfo; send: (m: Record<string, unknown>) => void }) {
-  const st = update?.status;
-  const cur = update?.current ? "v" + update.current : "";
-  if (!st || st === "not-configured") return null;
-  if (st === "available") {
-    return (
-      <button
-        className="chip upd"
-        title={"v" + update.latest + " is ready, click to install and the app restarts"}
-        onClick={() => send({ type: "update", action: "apply" })}
-      >
-        <span className="led ok" aria-hidden="true" />
-        <span className="mono">update</span>
-      </button>
-    );
-  }
-  if (st === "downloading" || st === "checking") {
-    return (
-      <span className="chip busy" title={st === "checking" ? "checking for updates" : "downloading update, hang on"}>
-        <span className="led" aria-hidden="true" />
-        <span className="mono">{st === "checking" ? "check" : "download"}</span>
-      </span>
-    );
-  }
-  const up = st === "latest";
-  return (
-    <button
-      className="chip upd"
-      title={up ? cur + " up to date, click to check again" : "click to check for updates"}
-      onClick={() => send({ type: "update", action: "check" })}
-    >
-      <span className={"led" + (up ? " ok" : st === "error" ? " down" : "")} aria-hidden="true" />
-      <span className="mono">{up ? cur + " ok" : (cur ? cur + " check" : "check")}</span>
-    </button>
-  );
-}
+
 
 const PanelChatM = React.memo(function PanelChat({ chat, activity, strip, send }: { chat: { _k?: number }[]; activity: { _k?: number }[]; strip: StripDrag; send: (m: Record<string, unknown>) => void }) {
   const rows = (chat as any[]).slice();
@@ -527,15 +531,16 @@ function ActivityFeed({ activity, send, style }: { activity: { _k?: number; kind
         <span className="strip-title">activity</span>
         <span className="strip-meta">{filtered.length} shown</span>
         <button
-          className={"mini togg" + (showGifts ? " on" : "")}
+          className="mini tgl"
           title="show or hide tiktok gifts in the activity feed"
+          aria-pressed={showGifts}
           onClick={() => {
             const next = !showGifts;
             setShowGifts(next);
             localStorage.setItem("sh.gifts", next ? "1" : "0");
           }}
         >
-          Activity {showGifts ? "on" : "off"}
+          Activity
         </button>
         <ClearChat send={send} msg="activity-clear" label="Clear" done="Cleared" />
       </div>
@@ -853,7 +858,7 @@ function TranslatePop({ x, y, text, onClose }: { x: number; y: number; text: str
     >
       <div className="trorig">{text.length > 120 ? text.slice(0, 120) + "..." : text}</div>
       {phase === "ask" && (
-        <button className="mini accent" onClick={run}>translate to english</button>
+        <button className="mini primary" onClick={run}>translate to english</button>
       )}
       {phase === "loading" && <span className="trsrc">translating...</span>}
       {phase === "error" && <span className="trsrc">translation failed</span>}
@@ -997,7 +1002,13 @@ function ChatRow({ e }: { e: any }) {
         </>
       ) : (
         <>
-          <span className={"tag " + (e.tag === "TW" ? "tw" : "tt")}>{tag}</span>
+          <img
+            className={"taglogo " + (e.tag === "TW" ? "tw" : "tt")}
+            src={e.tag === "TW" ? "./platform-twitch.png" : "./platform-tiktok.png"}
+            alt={e.tag === "TW" ? "Twitch" : "TikTok"}
+            title={e.tag === "TW" ? "Twitch" : "TikTok"}
+            loading="lazy"
+          />
           {e.profileUrl ? (
             <a className="who" href={e.profileUrl} target="_blank" rel="noreferrer" title={"open " + e.user + " profile"}>
               {who}
@@ -1010,9 +1021,9 @@ function ChatRow({ e }: { e: any }) {
   );
 }
 
-function Srow({ label, value }: { label: string; value: string }) {
+function Srow({ label, value, wide }: { label: string; value: string; wide?: boolean }) {
   return (
-    <div className="srow">
+    <div className={"srow" + (wide ? " wide" : "")}>
       <span className="stat-label">{label}</span>
       <span className="sval mono">{value}</span>
     </div>
@@ -1033,11 +1044,11 @@ const PanelStatsM = React.memo(function PanelStats({ stats, twitchViewers, strip
         <Srow label="peak viewers" value={stats ? fmt(stats.peakViewers) : "-"} />
         <Srow label="twitch viewers" value={twitchViewers < 0 ? "off" : fmt(twitchViewers)} />
         <Srow label="follows" value={stats ? fmt(stats.follows) : "-"} />
-        <Srow label="joins" value={stats ? fmt(stats.joins) : "-"} />
+        <Srow label="joins" value={stats ? fmt(stats.joins) : "-"} wide />
         <div className="statgroup">engagement</div>
         <Srow label="total likes" value={stats ? fmt(stats.totalLikes) : "-"} />
         <Srow label="msg / min" value={stats ? fmt(stats.tiktokPerMin + stats.twitchPerMin) : "-"} />
-        <Srow label="shares" value={stats ? fmt(stats.shares) : "-"} />
+        <Srow label="shares" value={stats ? fmt(stats.shares) : "-"} wide />
         <div className="statgroup">gifts</div>
         <Srow label="gifts" value={stats ? fmt(stats.gifts) : "-"} />
         <Srow label="gift value" value={stats ? fmt(stats.giftValue) : "-"} />
@@ -1057,30 +1068,6 @@ function PanelMusic({ music, pos, send, appCommand, strip, results, searchQ, tra
         <span className="grip" aria-hidden="true"><i className="fa-solid fa-grip-vertical" aria-hidden="true" /></span>
         <span className="strip-title">{"music"}</span>
         <span className="strip-meta">{music ? music.queue.length + " queued" : ""}</span>
-        <button
-          className={"mini cfg" + (music?.radio ? " accent" : "")}
-          title="when the queue runs out, keep playing similar songs"
-          aria-pressed={!!music?.radio}
-          onClick={() => send({ type: "radio", on: !music?.radio })}
-        >
-          {"Radio " + (music?.radio ? "On" : "Off")}
-        </button>
-        <button
-          className={"mini cfg" + (music?.crossfade ? " accent" : "")}
-          title={"fade the end of each song out and the next one in" + (music?.crossfade ? " - currently " + (music?.crossfadeSeconds ?? 4) + "s overlap" : "")}
-          aria-pressed={!!music?.crossfade}
-          onClick={() => send({ type: "crossfade", on: !music?.crossfade })}
-        >
-          {"Xfade " + (music?.crossfade ? "On · " + (music?.crossfadeSeconds ?? 4) + "s" : "Off")}
-        </button>
-        <button
-          className={"mini cfg" + ((music?.requests ?? true) ? " accent" : "")}
-          title="let viewers request songs from chat (saved, stays as set after restart)"
-          aria-pressed={music?.requests ?? true}
-          onClick={() => send({ type: "requests", on: !(music?.requests ?? true) })}
-        >
-          {"Requests " + ((music?.requests ?? true) ? "On" : "Off")}
-        </button>
         <span className="strip-div" aria-hidden="true" />
         <IconBtn title="recently played songs" label="recently played songs" pressed={historyOpen} className="nav" onClick={() => setHistoryOpen((v) => !v)}>
           <i className="fa-solid fa-clock-rotate-left" aria-hidden="true" />
@@ -1094,6 +1081,32 @@ function PanelMusic({ music, pos, send, appCommand, strip, results, searchQ, tra
         <IconBtn title="equalizer" label="equalizer" pressed={eqOpen} className="nav" onClick={() => setEqOpen((v) => !v)}>
           <i className="fa-solid fa-sliders" aria-hidden="true" />
         </IconBtn>
+      </div>
+      <div className="music-modes">
+        <button
+          className="mini tgl"
+          title="when the queue runs out, keep playing similar songs"
+          aria-pressed={!!music?.radio}
+          onClick={() => send({ type: "radio", on: !music?.radio })}
+        >
+          Radio
+        </button>
+        <button
+          className="mini tgl"
+          title={"fade the end of each song out and the next one in" + (music?.crossfade ? " - currently " + (music?.crossfadeSeconds ?? 4) + "s overlap" : "")}
+          aria-pressed={!!music?.crossfade}
+          onClick={() => send({ type: "crossfade", on: !music?.crossfade })}
+        >
+          {music?.crossfade ? "Xfade · " + (music?.crossfadeSeconds ?? 4) + "s" : "Xfade"}
+        </button>
+        <button
+          className="mini tgl"
+          title="let viewers request songs from chat (saved, stays as set after restart)"
+          aria-pressed={music?.requests ?? true}
+          onClick={() => send({ type: "requests", on: !(music?.requests ?? true) })}
+        >
+          Requests
+        </button>
       </div>
       <NowPlaying music={music} pos={pos} send={send} />
       {historyOpen && <HistoryListM history={music?.history ?? []} send={send} onClose={() => setHistoryOpen(false)} />}
@@ -1111,6 +1124,7 @@ function PanelMusic({ music, pos, send, appCommand, strip, results, searchQ, tra
 function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position: number; playing: boolean }; send: (m: Record<string, unknown>) => void }) {
   const [cur, setCur] = React.useState((music?.now && pos.playing) ? pos.position : 0);
   const [vol, setVol] = React.useState(music?.volume ?? 25);
+  const [seekHover, setSeekHover] = React.useState({ left: 0, top: 0, sec: 0, on: false });
   const base = React.useRef({ pos: 0, at: 0 });
   const playingRef = React.useRef(false);
   const volTimer = React.useRef<number | undefined>(undefined);
@@ -1121,17 +1135,36 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
   const serverPos = pos.position;
   const playing = pos.playing;
   playingRef.current = playing;
+  const nowRef = React.useRef<string | null>(null);
+  nowRef.current = music?.now?.id ?? null;
 
-  // Space toggles play/pause from anywhere that is not a text field or a
-  // button, so it never eats a space someone is typing or activates a
-  // focused control twice.
+  // Playback shortcuts, ignored while typing in a text field:
+  //   Space  toggle play/pause
+  //   E      go back to the previous song
+  //   T      skip to the next song
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== " " || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
       const el = document.activeElement as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (el?.isContentEditable) return;
+
+      const key = e.key.toLowerCase();
+      if (key === "e") {
+        if (!nowRef.current) return;
+        send({ type: "prev" });
+        e.preventDefault();
+        return;
+      }
+      if (key === "t") {
+        if (!nowRef.current) return;
+        send({ type: "skip" });
+        e.preventDefault();
+        return;
+      }
+      if (key !== " ") return;
+      // A focused button would otherwise be activated a second time by Space.
       if (tag === "BUTTON" || tag === "A" || el?.getAttribute("role") === "button" || el?.getAttribute("role") === "slider") return;
       e.preventDefault();
       send({ type: "pause", paused: playingRef.current });
@@ -1195,12 +1228,19 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
     el.setPointerCapture(e.pointerId);
     scrubbing.current = true;
     scrub(e.clientX, el);
-    const onMove = (ev: PointerEvent) => scrub(ev.clientX, el);
+    onSeekHover(e);
+    const onMove = (ev: PointerEvent) => {
+      scrub(ev.clientX, el);
+      const r = el.getBoundingClientRect();
+      const frac = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
+      setSeekHover({ left: r.left + frac * r.width, top: r.top, sec: frac * dur, on: true });
+    };
     const onUp = () => {
       scrubbing.current = false;
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerup", onUp);
       el.removeEventListener("pointercancel", onUp);
+      setSeekHover((h) => ({ ...h, on: false }));
       send({ type: "seek", position: dragCur.current });
     };
     el.addEventListener("pointermove", onMove);
@@ -1210,8 +1250,15 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
 
   const seekBy = (delta: number) => send({ type: "seek", position: Math.max(0, cur + delta) });
 
+  const onSeekHover = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!now) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const frac = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    setSeekHover({ left: r.left + frac * r.width, top: r.top, sec: frac * dur, on: true });
+  };
+
   return (
-    <div className="now">
+    <div className={"now" + (now ? "" : " is-empty")}>
       <TrackThumb id={now?.id ?? ""} className="art" alt="cover art" />
       <div className="now-main">
         <div className="now-head">
@@ -1219,6 +1266,8 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
           <span className="now-by">{now ? "by " + now.by : "nothing playing"}</span>
         </div>
         <div className="now-title" title={now?.title ?? ""}>{now?.title ?? "queue is empty"}</div>
+        {!now && <div className="now-hint">search below to start a track</div>}
+        {now && now.channel && <div className="now-artist" title={now.channel}>{now.channel}</div>}
         {now && <div className="now-meta mono">{fmtClock(cur)} / {fmtClock(dur)}</div>}
         <div
           className="progress"
@@ -1229,20 +1278,27 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
           aria-valuenow={Math.round(cur)}
           tabIndex={0}
           onPointerDown={onSeekDown}
+          onPointerMove={onSeekHover}
+          onPointerLeave={() => setSeekHover((h) => ({ ...h, on: false }))}
           onKeyDown={(e) => {
             if (e.key === "ArrowLeft") seekBy(-5);
             if (e.key === "ArrowRight") seekBy(5);
           }}
         >
+          {now && (
+            <div className={"seek-tip" + (seekHover.on ? " show" : "")} style={{ left: seekHover.left, top: seekHover.top - 10 }} aria-hidden="true">
+              {fmtClock(seekHover.sec)}
+            </div>
+          )}
           <div className="progress-fill" style={{ width: pct + "%" }} />
           {now && <div className="progress-handle" style={{ left: pct + "%" }} />}
         </div>
         <div className="transport">
-          <IconBtn title="previous song" onClick={() => send({ type: "prev" })}><i className="fa-solid fa-backward-step" aria-hidden="true" /></IconBtn>
-          <button className="play" onClick={() => send({ type: "pause", paused: playingRef.current })} aria-label="toggle play pause">
+          <IconBtn title="previous song - E" onClick={() => send({ type: "prev" })}><i className="fa-solid fa-backward-step" aria-hidden="true" /></IconBtn>
+          <button className="play" onClick={() => send({ type: "pause", paused: playingRef.current })} aria-label="toggle play pause" title="play/pause - Space">
             {now && !playing ? <i className="fa-solid fa-play" aria-hidden="true" /> : <i className="fa-solid fa-pause" aria-hidden="true" />}
           </button>
-          <IconBtn title="skip to next" onClick={() => send({ type: "skip" })}><i className="fa-solid fa-forward-step" aria-hidden="true" /></IconBtn>
+          <IconBtn title="skip to next - T" onClick={() => send({ type: "skip" })}><i className="fa-solid fa-forward-step" aria-hidden="true" /></IconBtn>
           {now && (
             <IconBtn title="replay this song from the start" onClick={() => send({ type: "replay" })}><i className="fa-solid fa-rotate-right" aria-hidden="true" /></IconBtn>
           )}
@@ -1347,12 +1403,12 @@ const EqRowM = React.memo(function EqRow({ music, send, onClose }: { music: Musi
       <div className="eqfoot">
         <span className="eqhint">changes apply live and save automatically</span>
         <button
-          className={"mini" + (loud ? " eqon" : "")}
+          className="mini tgl"
           title="auto-level every song (loudness normalization)"
           aria-pressed={loud}
           onClick={toggleLoud}
         >
-          AUTO {loud ? "on" : "off"}
+          Auto
         </button>
       </div>
       </div>
@@ -1418,26 +1474,42 @@ function TrackThumb({ id, className, alt }: { id: string; className?: string; al
   useEffect(() => {
     setOk(true);
   }, [id]);
-  if (!id || !ok) {
-    return (
-      <div className={"noart " + (className ?? "")} aria-hidden="true"><i className="fa-solid fa-music" aria-hidden="true" /></div>
-    );
-  }
+  const cls = "thumb " + (className ?? "");
   return (
-    <img className={className} src={"/api/thumb/" + encodeURIComponent(id)} alt={alt ?? ""} loading="lazy" onError={() => setOk(false)} />
+    <span className={cls}>
+      <span className="noart thumb-ph" aria-hidden="true"><i className="fa-solid fa-music" aria-hidden="true" /></span>
+      {id && ok && (
+        <img className="thumb-img" src={"/api/thumb/" + encodeURIComponent(id)} alt={alt ?? ""} loading="lazy" decoding="async" onError={() => setOk(false)} />
+      )}
+    </span>
   );
 }
 
 const QueueListM = React.memo(function QueueList({ music, send }: { music: Music | null; send: (m: Record<string, unknown>) => void }) {
   const q = music?.queue ?? [];
-  const [from, setFrom] = React.useState<number | null>(null);
-  const [over, setOver] = React.useState<number | null>(null);
-  const finish = () => { dragKind = null; setFrom(null); setOver(null); };
+  const fromRef = React.useRef<number | null>(null);
+  const overRef = React.useRef<number | null>(null);
+  const rowRefs = React.useRef<(HTMLDivElement | null)[]>([]);
+
+  const markOver = (i: number | null) => {
+    const prev = overRef.current;
+    if (prev === i) return;
+    if (prev !== null) rowRefs.current[prev]?.classList.remove("dropto");
+    if (i !== null) rowRefs.current[i]?.classList.add("dropto");
+    overRef.current = i;
+  };
+  const finish = () => {
+    dragKind = null;
+    fromRef.current = null;
+    markOver(null);
+  };
+
   return (
     <div className="queuelist" onDragOver={(e) => e.preventDefault()} onDrop={(e) => {
       e.preventDefault();
-      const f = from ?? Number(e.dataTransfer.getData("text/plain"));
-      if (Number.isFinite(f) && over !== null && f !== over) send({ type: "move", from: f, to: over });
+      const f = fromRef.current ?? Number(e.dataTransfer.getData("text/plain"));
+      const to = overRef.current;
+      if (Number.isFinite(f) && to !== null && f !== to) send({ type: "move", from: f, to });
       finish();
     }}>
       {q.length > 0 && (
@@ -1446,10 +1518,11 @@ const QueueListM = React.memo(function QueueList({ music, send }: { music: Music
         </div>
       )}
       {q.map((t, i) => (
-        <div className={"qrow" + (over === i ? " dropto" : "")} key={t.id + i}
+        <div className="qrow" key={t.id + i}
+          ref={(el) => { rowRefs.current[i] = el; }}
           draggable
-          onDragStart={(e) => { dragKind = "queue"; setFrom(i); e.dataTransfer.setData("text/plain", String(i)); e.dataTransfer.effectAllowed = "move"; }}
-          onDragOver={(e) => { if (dragKind && dragKind !== "queue") return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (over !== i) setOver(i); }}
+          onDragStart={(e) => { dragKind = "queue"; fromRef.current = i; e.dataTransfer.setData("text/plain", String(i)); e.dataTransfer.effectAllowed = "move"; }}
+          onDragOver={(e) => { if (dragKind && dragKind !== "queue") return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; markOver(i); }}
           onDragEnd={finish}>
           <TrackThumb id={t.id} className="qart" alt="" />
           <span className="qidx mono">{i + 1}</span>
@@ -1484,7 +1557,7 @@ const HistoryListM = React.memo(function HistoryList({ history, send, onClose }:
   return (
     <div>
       <ListHead icon="fa-solid fa-clock-rotate-left" title="history" count={history.length} onClose={onClose} />
-      <div className="queuelist">
+      <div className="queuelist liblist">
       {history.map((t) => (
         <div className="qrow" key={t.id}>
           <TrackThumb id={t.id} className="qart" alt="" />
@@ -1551,7 +1624,7 @@ const LikedListM = React.memo(function LikedList({ liked, send, onClose }: { lik
   return (
     <div>
       <ListHead icon="fa-solid fa-heart" title="liked" count={liked.length} onClose={onClose} />
-      <div className="queuelist">
+      <div className="queuelist liblist">
       {liked.map((t) => (
         <div className="qrow" key={t.id}>
           <TrackThumb id={t.id} className="qart" alt="" />
@@ -1571,7 +1644,7 @@ const LikedListM = React.memo(function LikedList({ liked, send, onClose }: { lik
             <span className="qtitle" title={r.t.title}>{r.t.title}</span>
             <span className="qby">{"unliked, " + left + "s to undo"}</span>
             <span className="qdur mono">{r.t.durationLabel}</span>
-            <button className="mini accent" onClick={() => undo(r.t)} aria-label="undo unlike">{"undo"}</button>
+            <button className="mini primary" onClick={() => undo(r.t)} aria-label="undo unlike">{"undo"}</button>
             <button className="qx" onClick={() => drop(r.t.id)} aria-label="remove now" title="remove it now, no undo"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
           </div>
         );
@@ -1586,7 +1659,7 @@ const BlockedListM = React.memo(function BlockedList({ blocked, send, onClose }:
   return (
     <div>
       <ListHead icon="fa-solid fa-ban" title="blocked" count={blocked.length} onClose={onClose} />
-      <div className="queuelist">
+      <div className="queuelist liblist">
       {blocked.map((t) => (
         <div className="qrow" key={t.id}>
           <TrackThumb id={t.id} className="qart" alt="" />
@@ -1601,6 +1674,32 @@ const BlockedListM = React.memo(function BlockedList({ blocked, send, onClose }:
     </div>
   );
 });
+
+function LanQrCard({ url, allowNet }: { url: string; allowNet: boolean }) {
+  const [open, setOpen] = React.useState(false);
+  React.useEffect(() => { if (!allowNet) setOpen(false); }, [allowNet]);
+  const shown = allowNet && open;
+  return (
+    <div className="lan-qr-card">
+      {shown ? (
+        <button type="button" className="lan-qr reveal" onClick={() => setOpen(false)} aria-label="hide qr and address" title="click to hide">
+          <QRCodeSVG value={url} size={132} marginSize={2} bgColor="#ffffff" fgColor="#101014" level="M" />
+        </button>
+      ) : (
+        <button type="button" className="lan-qr off reveal" onClick={() => allowNet && setOpen(true)} aria-label={allowNet ? "reveal qr and address" : "network is off"} title={allowNet ? "click to reveal" : "turn on network first"}>
+          <i className="fa-solid fa-qrcode" />
+          <span>{allowNet ? "click to reveal" : "turn on network"}</span>
+        </button>
+      )}
+      {shown ? (
+        <a className="lan-qr-url mono" href={url} target="_blank" rel="noreferrer">{url}</a>
+      ) : (
+        <span className="lan-qr-url mono masked">hidden on this screen</span>
+      )}
+      <span className="lan-qr-note">{allowNet ? (shown ? "click qr to hide" : "hidden until you click") : "network is off"}</span>
+    </div>
+  );
+}
 
 const SearchBoxM = React.memo(function SearchBox({ send, results, searchQ, notes }: { send: (m: Record<string, unknown>) => void; results: TrackResultShape[]; searchQ: string; notes: Record<string, TrackNote> }) {
   const [q, setQ] = React.useState("");
@@ -1704,7 +1803,7 @@ const SearchBoxM = React.memo(function SearchBox({ send, results, searchQ, notes
                 )}
                 <span className="rdur mono">{r.durationLabel}</span>
                 <button className="mini" onClick={() => pick(r, "play")} aria-label="play now">{"play"}</button>
-                <button className="mini accent" onClick={() => pick(r, "queue")} aria-label="add to queue">{"+ queue"}</button>
+                <button className="mini primary" onClick={() => pick(r, "queue")} aria-label="add to queue">{"+ queue"}</button>
               </div>
             );
           })}
@@ -1748,6 +1847,22 @@ function shade(hex: string, amt: number): string {
   const g = cl(((n >> 8) & 0xff) + amt);
   const b = cl((n & 0xff) + amt);
   return "#" + ((r << 16) | (g << 8) | b).toString(16).padStart(6, "0");
+}
+
+// Accent-filled controls need readable text. Named themes are all light
+// enough for the default ink, but a custom picker color can be nearly black.
+function readableInk(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return "#0a0a0c";
+  const n = parseInt(m[1], 16);
+  const ch = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const L = 0.2126 * ch((n >> 16) & 0xff) + 0.7152 * ch((n >> 8) & 0xff) + 0.0722 * ch(n & 0xff);
+  const vsDark = (L + 0.05) / (0.005 + 0.05);
+  const vsLight = (1.05) / (L + 0.05);
+  return vsDark >= vsLight ? "#0a0a0c" : "#ffffff";
 }
 
 const THEME_COLORS: Record<string, string> = {
@@ -1895,7 +2010,7 @@ function NumField({ id, value, onChange, min, max }: { id: string; value: string
   );
 }
 
-function SettingsModal({ account, app, logs, logError, send, theme, onTheme, accent, onAccent, cbMode, onCbMode, onClose }: {
+function SettingsModal({ account, app, logs, logError, send, theme, onTheme, accent, onAccent, cbMode, onCbMode, update, onClose }: {
   account: AccountInfo | null;
   app: AppInfo | null;
   logs: string[];
@@ -1907,9 +2022,10 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
   onAccent: (c: string) => void;
   cbMode: string;
   onCbMode: (m: string) => void;
+  update: UpdateInfo;
   onClose: () => void;
 }) {
-  const [tab, setTab] = React.useState<"music" | "chat" | "themes" | "network" | "logs" | "credits">("music");
+  const [tab, setTab] = React.useState<"music" | "chat" | "themes" | "network" | "updates" | "logs" | "credits">("music");
   const [tw, setTw] = React.useState(account?.twitchChannel ?? "");
   const [tt, setTt] = React.useState(account?.tiktokUser ?? "");
   const [cid, setCid] = React.useState("");
@@ -2008,7 +2124,7 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
 
   return (
     <>
-      <div className="modal">
+      <div className="modal settings-modal">
         <div className="modal-head">
           <span className="modal-title">settings</span>
           <button className="modal-close" onClick={onClose} aria-label="close settings"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
@@ -2020,16 +2136,19 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
             </button>
           ))}
         </div>
-        <div className="modal-body">
+        <div className={"modal-body" + (tab === "logs" ? " logs-body" : tab === "credits" ? " credits-body" : "")}>
           {tab === "themes" && (
             <>
               <div className="swatches">
-                {FIELD_THEMES.map((t) => (
-                  <button key={t.id} className={"swatch" + (theme === t.id ? " on" : "")} onClick={() => onTheme(t.id)}>
-                    <span className="sw-dot" style={t.id === "rgb" ? { background: THEME_COLORS.rgb } : t.id === "custom" ? { background: accent } : theme === t.id ? { background: THEME_COLORS[t.id] } : undefined} aria-hidden="true" />
-                    {t.name}
-                  </button>
-                ))}
+                {FIELD_THEMES.map((t) => {
+                  const dotBg = t.id === "rgb" ? THEME_COLORS.rgb : t.id === "custom" ? accent : (THEME_COLORS[t.id] ?? accent);
+                  return (
+                    <button key={t.id} className={"swatch" + (theme === t.id ? " on" : "")} onClick={() => onTheme(t.id)}>
+                      <span className="sw-dot" style={{ background: dotBg }} aria-hidden="true" />
+                      {t.name}
+                    </button>
+                  );
+                })}
               </div>
               {theme === "custom" && <CustomPicker value={accent} onChange={onAccent} />}
               <div className="formrow" style={{ marginTop: 14 }}>
@@ -2111,7 +2230,7 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
               <div className="formrow">
                 <span className="field-label">phone remote</span>
                 <div className="modtoggles">
-                  <button className={"mini cfg" + (allowNet ? " accent" : "")} onClick={() => setAllowNet((v) => !v)} aria-pressed={allowNet} title="open the dashboard to phones on the same wi-fi">allow network</button>
+                  <button className="mini tgl" onClick={() => setAllowNet((v) => !v)} aria-pressed={allowNet} title="open the dashboard to phones on the same wi-fi">allow network</button>
                 </div>
                 <p className="hint">anyone on the network gets the full dashboard. off keeps it on this pc only.</p>
               </div>
@@ -2123,9 +2242,13 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
               {(app?.lanIps ?? []).length > 0 && (
                 <div className="formrow">
                   <span className="field-label">open on your phone</span>
-                  {(app?.lanIps ?? []).map((ip) => (
-                    <div key={ip} className="mono" style={{ fontSize: 12 }}>http://{ip}:{port.trim() || app?.port}</div>
-                  ))}
+                  <p className="hint">one per network address on this PC. use the one on the same Wi-Fi as your phone. click to reveal.</p>
+                  <div className="lan-qr-list">
+                    {(app?.lanIps ?? []).map((ip) => {
+                      const url = "http://" + ip + ":" + (port.trim() || app?.port);
+                      return <LanQrCard key={ip} url={url} allowNet={allowNet} />;
+                    })}
+                  </div>
                 </div>
               )}
               <p className="hint">port and network changes need a restart to take effect.</p>
@@ -2198,10 +2321,10 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
                 <span className="group-label">mod chat commands</span>
                 <div className="formrow">
                   <div className="modtoggles">
-                    <button className={"mini cfg" + (modVol ? " accent" : "")} onClick={() => setModVol((v) => !v)} aria-pressed={modVol} title={"let mods set volume from chat (!volume " + CHAT_VOL_MIN + "-" + CHAT_VOL_MAX + ")"}>!volume</button>
-                    <button className={"mini cfg" + (modReq ? " accent" : "")} onClick={() => setModReq((v) => !v)} aria-pressed={modReq} title="let mods open and close requests (!requests on/off)">!requests</button>
-                    <button className={"mini cfg" + (modTrans ? " accent" : "")} onClick={() => setModTrans((v) => !v)} aria-pressed={modTrans} title="let mods pause and resume (!play / !pause)">play/pause</button>
-                    <button className={"mini cfg" + (modSkip ? " accent" : "")} onClick={() => setModSkip((v) => !v)} aria-pressed={modSkip} title="let mods skip and remove songs (!skip / !revoke / !dq)">skip</button>
+                    <button className="mini tgl" onClick={() => setModVol((v) => !v)} aria-pressed={modVol} title={"let mods set volume from chat (!volume " + CHAT_VOL_MIN + "-" + CHAT_VOL_MAX + ")"}>!volume</button>
+                    <button className="mini tgl" onClick={() => setModReq((v) => !v)} aria-pressed={modReq} title="let mods open and close requests (!requests on/off)">!requests</button>
+                    <button className="mini tgl" onClick={() => setModTrans((v) => !v)} aria-pressed={modTrans} title="let mods pause and resume (!play / !pause)">play/pause</button>
+                    <button className="mini tgl" onClick={() => setModSkip((v) => !v)} aria-pressed={modSkip} title="let mods skip and remove songs (!skip / !revoke / !dq)">skip</button>
                   </div>
                   <p className="hint">which chat commands mods can use. off means dashboard-only (you).</p>
                 </div>
@@ -2212,6 +2335,53 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
               </div>
             </>
           )}
+          {tab === "updates" && (() => {
+            const st = update?.status ?? "idle";
+            const cur = update?.current ? "v" + update.current : "unknown";
+            const latest = update?.latest ? "v" + update.latest : "-";
+            const busy = st === "checking" || st === "downloading";
+            const statusLabel: Record<string, string> = {
+              idle: "Idle",
+              checking: "Checking for updates",
+              downloading: "Downloading update",
+              available: "Update ready to install",
+              latest: "Up to date",
+              error: "Check failed",
+              "not-configured": "Not configured",
+            };
+            const steps = [
+              { id: "check", name: "Check", on: st === "checking" || st === "downloading" || st === "available" || st === "latest" || st === "error", live: st === "checking" },
+              { id: "download", name: "Download", on: st === "downloading" || st === "available", live: st === "downloading" },
+              { id: "ready", name: "Install", on: st === "available", live: st === "available" },
+            ];
+            return (
+              <>
+                <div className="logbar">
+                  <button className="btn ghost" onClick={() => send({ type: "update", action: "check" })} disabled={busy || st === "available"}>{busy ? "working..." : "check for updates"}</button>
+                  {st === "available" && <button className="btn" onClick={() => send({ type: "update", action: "apply" })}>install v{update.latest} and restart</button>}
+                </div>
+                {st === "not-configured" && <p className="hint">updates are off. set <span className="mono">Updater.Feed</span> in Config.json to a version.json URL to enable them.</p>}
+                {st === "error" && <p className="hint">the last check failed. confirm the feed URL and your connection, then try again.</p>}
+                <div className="upd-grid" aria-label="update status">
+                  <div className="upd-row"><span className="upd-k">current version</span><span className="upd-v mono">{cur}</span></div>
+                  <div className="upd-row"><span className="upd-k">latest version</span><span className="upd-v mono">{latest}</span></div>
+                  <div className="upd-row"><span className="upd-k">status</span><span className="upd-v"><span className={"upd-pill " + (st === "available" || st === "latest" ? "ok" : st === "error" ? "bad" : busy ? "busy" : "")}>{statusLabel[st] ?? st}</span></span></div>
+                  <div className="upd-row"><span className="upd-k">ready to install</span><span className="upd-v">{update?.ready ? "yes" : "no"}</span></div>
+                </div>
+                <div className="upd-steps" aria-label="update process">
+                  {steps.map((s, i) => (
+                    <React.Fragment key={s.id}>
+                      {i > 0 && <span className={"upd-step-line" + (s.on ? " on" : "")} aria-hidden="true" />}
+                      <span className={"upd-step" + (s.on ? " on" : "") + (s.live ? " live" : "")}>
+                        <span className="upd-step-dot" aria-hidden="true" />
+                        {s.name}
+                      </span>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
           {tab === "logs" && (
             <>
               <div className="logbar">
@@ -2224,9 +2394,18 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
           )}
           {tab === "credits" && (
             <div className="credits">
-              <img className="pfp" src="./pfp.png" alt="Vida" />
-              <p>made by <span className="who">Vida.</span></p>
-              <p className="dayone-head">here since day one</p>
+              <div className="credits-confetti" aria-hidden="true">
+                <i /><i /><i /><i /><i /><i />
+                <i /><i /><i /><i /><i /><i />
+                <i /><i /><i /><i /><i /><i />
+              </div>
+              <div className="credits-hero">
+                <img className="pfp credits-pfp" src="./pfp.png" alt="Vida" />
+                <p className="credits-by">made by <span className="who">Vida.</span></p>
+              </div>
+              <div className="credits-mid">
+                <p className="dayone-head">here since day one</p>
+              </div>
               <div className="dayone-row">
                 <a className="dayone" href="https://www.tiktok.com/@happylimpleg" target="_blank" rel="noreferrer">
                   <img className="pfp small" src="./dayone-happy.jpeg" alt="HappyLimpLeg" />

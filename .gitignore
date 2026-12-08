@@ -1,20 +1,30 @@
-# build / release outputs (regenerable)
-dist/
-release/stage/
-release/*.zip
-release/version.json
+# build / publish outputs (regenerable)
+/bin/
+/obj/
+/dist/
+/release/
+/wwwroot/
 
-# dotnet
-[Bb]in/
-[Oo]bj/
+# dotnet / IDE user state
+.vs/
+*.user
+*.suo
 
 # node
-web/node_modules/
+/web/node_modules/
 
-# generated dashboard (rebuilt by `npm run build` in web/)
-StreamerHub/wwwroot/
-
-# runtime / installer leftovers
-mpvlog.txt
-logs/
+# bundled media helpers and runtime state
+/tools/
+/logs/
+/feed/
+/~updates/
+/precache/
+*.log
 *.partial
+mpvlog.txt
+cookies.txt
+
+# local secrets / overrides
+Config.local.json
+.env
+.env.*
