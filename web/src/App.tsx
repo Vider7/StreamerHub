@@ -1,15 +1,9 @@
 import React, { useEffect, useMemo, useRef } from "react";
-import { QRCodeSVG } from "qrcode.react";
 import { useHub, TrackResultShape, Track, TrackNote, Music, UpdateInfo, AppInfo, AccountInfo } from "./hub";
 import { fmt, fmtClock } from "./format";
 import { cvdPalette, resolveCvd, seenAs, isHex6 } from "./cvd";
 
 type StripDrag = { draggable: boolean; onDragStart: (e: React.DragEvent) => void; onDragEnd: (e: React.DragEvent) => void; title: string };
-
-// Remote client (phone on the LAN): anything but loopback. Remotes get the
-// trimmed chrome - no setup wizard, update chip, or server tabs. The PC stays
-// the main man.
-const IS_REMOTE = !["localhost", "127.0.0.1", "[::1]", ""].includes(window.location.hostname);
 
 // Chat !volume bounds. Mirrors CommandEngine.VolumeMin/Max on the server.
 const CHAT_VOL_MIN = 5;
@@ -23,8 +17,8 @@ const M_PANELS = [
 
 const KNOWN_THEMES = new Set(["amber", "rose", "mint", "violet", "blue", "rgb", "custom"]);
 
-// All tabs on all screens: remotes read/write the same server state.
-const SETTING_TABS = (["music", "chat", "themes", "network", "updates", "logs", "credits"] as const);
+// Settings tabs in the desktop window.
+const SETTING_TABS = (["music", "chat", "themes", "updates", "logs", "credits"] as const);
 
 let dragGhost: HTMLElement | null = null;
 let dragKind: "panel" | "queue" | null = null;
@@ -382,7 +376,7 @@ export default function App() {
         <div className="status-right">
           <span className="status-side">
             {state.update?.current ? "v" + state.update.current + " \u00B7 " : ""}
-            {IS_REMOTE ? "remote view - changes apply to the main app" : "your settings and notes are saved in the app folder"}
+            your settings and notes are saved in the app folder
           </span>
           {!isNarrow && (
             <button
@@ -400,7 +394,7 @@ export default function App() {
         </div>
       </footer>
 
-      <Overlay show={!!(state.setup?.required && !wizSkip) && !IS_REMOTE} label="first time setup">
+      <Overlay show={!!(state.setup?.required && !wizSkip)} label="first time setup">
         <SetupWizard
           account={state.account}
           app={state.app}
@@ -430,7 +424,7 @@ export default function App() {
         />
       </Overlay>
 
-      {state.whatsNewVersion && !IS_REMOTE && (
+      {state.whatsNewVersion && (
         <WhatsNewModal version={state.whatsNewVersion} onClose={() => dismissWhatsNew(state.whatsNewVersion!)} />
       )}
       <Overlay show={state.applying} label="installing update" role="alert">
@@ -1040,7 +1034,7 @@ const PanelStatsM = React.memo(function PanelStats({ stats, twitchViewers, strip
       </div>
       <div className="statgrid">
         <div className="statgroup">audience</div>
-        <Srow label="live viewers" value={stats ? fmt(stats.viewers) : "-"} />
+        <Srow label="tiktok viewers" value={stats ? fmt(stats.viewers) : "-"} />
         <Srow label="peak viewers" value={stats ? fmt(stats.peakViewers) : "-"} />
         <Srow label="twitch viewers" value={twitchViewers < 0 ? "off" : fmt(twitchViewers)} />
         <Srow label="follows" value={stats ? fmt(stats.follows) : "-"} />
@@ -1124,6 +1118,8 @@ function PanelMusic({ music, pos, send, appCommand, strip, results, searchQ, tra
 function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position: number; playing: boolean }; send: (m: Record<string, unknown>) => void }) {
   const [cur, setCur] = React.useState((music?.now && pos.playing) ? pos.position : 0);
   const [vol, setVol] = React.useState(music?.volume ?? 25);
+  const [volOpen, setVolOpen] = React.useState(false);
+  const volRef = React.useRef<HTMLDivElement>(null);
   const [seekHover, setSeekHover] = React.useState({ left: 0, top: 0, sec: 0, on: false });
   const base = React.useRef({ pos: 0, at: 0 });
   const playingRef = React.useRef(false);
@@ -1198,6 +1194,20 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
     return () => window.clearInterval(t);
   }, []);
 
+  React.useEffect(() => {
+    if (!volOpen) return;
+    const down = (e: PointerEvent) => {
+      if (volRef.current && !volRef.current.contains(e.target as Node)) setVolOpen(false);
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setVolOpen(false); };
+    window.addEventListener("pointerdown", down);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", down);
+      window.removeEventListener("keydown", key);
+    };
+  }, [volOpen]);
+
   const commitVol = (v: number) => {
     setVol(v);
     if (volTimer.current) window.clearTimeout(volTimer.current);
@@ -1207,7 +1217,6 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
   const now = music?.now ?? null;
   const dur = now?.duration ?? 0;
   const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
-  const stateText = now ? (playing ? "PLAYING" : "PAUSED") : "STOPPED";
   const liked = !!now && (music?.liked?.some((l) => l.id === now.id) ?? false);
 
   const likeCurrent = () => {
@@ -1257,77 +1266,100 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
     setSeekHover({ left: r.left + frac * r.width, top: r.top, sec: frac * dur, on: true });
   };
 
+  const remaining = Math.max(0, dur - cur);
+
   return (
-    <div className={"now" + (now ? "" : " is-empty")}>
-      <TrackThumb id={now?.id ?? ""} className="art" alt="cover art" />
+    <div className={"now now-stacked" + (now ? "" : " is-empty")}>
       <div className="now-main">
-        <div className="now-head">
-          <span className={"state " + (now ? (playing ? "playing" : "paused") : "")}>{stateText}</span>
-          <span className="now-by">{now ? "by " + now.by : "nothing playing"}</span>
-        </div>
-        <div className="now-title" title={now?.title ?? ""}>{now?.title ?? "queue is empty"}</div>
-        {!now && <div className="now-hint">search below to start a track</div>}
-        {now && now.channel && <div className="now-artist" title={now.channel}>{now.channel}</div>}
-        {now && <div className="now-meta mono">{fmtClock(cur)} / {fmtClock(dur)}</div>}
-        <div
-          className="progress"
-          role="slider"
-          aria-label="seek"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(dur)}
-          aria-valuenow={Math.round(cur)}
-          tabIndex={0}
-          onPointerDown={onSeekDown}
-          onPointerMove={onSeekHover}
-          onPointerLeave={() => setSeekHover((h) => ({ ...h, on: false }))}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowLeft") seekBy(-5);
-            if (e.key === "ArrowRight") seekBy(5);
-          }}
-        >
+        <TrackThumb id={now?.id ?? ""} className="art art-main" alt="cover art" />
+
+        <div className="now-topline">
+          <div className="now-meta-block">
+            <div className="now-title" title={now?.title ?? ""}>{now?.title ?? "queue is empty"}</div>
+            <div className="now-artist" title={now?.channel ?? ""}>{now ? (now.channel || "unknown artist") : "search below to start a track"}</div>
+          </div>
           {now && (
-            <div className={"seek-tip" + (seekHover.on ? " show" : "")} style={{ left: seekHover.left, top: seekHover.top - 10 }} aria-hidden="true">
-              {fmtClock(seekHover.sec)}
+            <div className="now-actions">
+              <IconBtn className={"like" + (liked ? " liked" : "")} title={liked ? "undo like" : "like this song"} onClick={likeCurrent}>
+                <i className={liked ? "fa-solid fa-heart" : "fa-regular fa-heart"} aria-hidden="true" />
+              </IconBtn>
+              <IconBtn className="block" title="block this song - it will never play again" onClick={() => send({ type: "block", id: now.id, title: now.title, channel: now.channel, duration: now.duration })}>
+                <i className="fa-solid fa-ban" aria-hidden="true" />
+              </IconBtn>
             </div>
           )}
-          <div className="progress-fill" style={{ width: pct + "%" }} />
-          {now && <div className="progress-handle" style={{ left: pct + "%" }} />}
         </div>
-        <div className="transport">
+
+        <div className="progress-wrap">
+          <div
+            className="progress"
+            role="slider"
+            aria-label="seek"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(dur)}
+            aria-valuenow={Math.round(cur)}
+            tabIndex={0}
+            onPointerDown={onSeekDown}
+            onPointerMove={onSeekHover}
+            onPointerLeave={() => setSeekHover((h) => ({ ...h, on: false }))}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") seekBy(-5);
+              if (e.key === "ArrowRight") seekBy(5);
+            }}
+          >
+            {now && (
+              <div className={"seek-tip" + (seekHover.on ? " show" : "")} style={{ left: seekHover.left, top: seekHover.top - 10 }} aria-hidden="true">
+                {fmtClock(seekHover.sec)}
+              </div>
+            )}
+            <div className="progress-fill" style={{ width: pct + "%" }} />
+            {now && <div className="progress-handle" style={{ left: pct + "%" }} />}
+          </div>
+          <div className="progress-times mono">
+            <span>{fmtClock(cur)}</span>
+            <span>-{fmtClock(remaining)}</span>
+          </div>
+        </div>
+
+        <div className="transport transport-main">
+          <IconBtn title={music?.loop ? "loop off - let songs advance" : "loop on - replay this song until turned off"} label="loop this song" pressed={!!music?.loop} className={"loop" + (music?.loop ? " on" : "")} onClick={() => send({ type: "loop", on: !music?.loop })}><i className="fa-solid fa-repeat" aria-hidden="true" /></IconBtn>
           <IconBtn title="previous song - E" onClick={() => send({ type: "prev" })}><i className="fa-solid fa-backward-step" aria-hidden="true" /></IconBtn>
-          <button className="play" onClick={() => send({ type: "pause", paused: playingRef.current })} aria-label="toggle play pause" title="play/pause - Space">
+          <button className="play play-primary" onClick={() => send({ type: "pause", paused: playingRef.current })} aria-label="toggle play pause" title="play/pause - Space">
             {now && !playing ? <i className="fa-solid fa-play" aria-hidden="true" /> : <i className="fa-solid fa-pause" aria-hidden="true" />}
           </button>
           <IconBtn title="skip to next - T" onClick={() => send({ type: "skip" })}><i className="fa-solid fa-forward-step" aria-hidden="true" /></IconBtn>
-          {now && (
-            <IconBtn title="replay this song from the start" onClick={() => send({ type: "replay" })}><i className="fa-solid fa-rotate-right" aria-hidden="true" /></IconBtn>
-          )}
-          {now && (
-            <IconBtn title={music?.loop ? "loop off - let songs advance" : "loop on - replay this song until turned off"} label="loop this song" pressed={!!music?.loop} className="loop" onClick={() => send({ type: "loop", on: !music?.loop })}><i className="fa-solid fa-repeat" aria-hidden="true" /></IconBtn>
-          )}
-          {now && (
-            <IconBtn className={"like" + (liked ? " liked" : "")} title={liked ? "undo like" : "like this song"} onClick={likeCurrent}>
-              <i className={liked ? "fa-solid fa-heart" : "fa-regular fa-heart"} aria-hidden="true" />
-            </IconBtn>
-          )}
-          {now && (
-            <IconBtn className="block" title="block this song - it will never play again" onClick={() => send({ type: "block", id: now.id, title: now.title, channel: now.channel, duration: now.duration })}>
-              <i className="fa-solid fa-ban" aria-hidden="true" />
-            </IconBtn>
-          )}
+          <IconBtn title="replay this song from the start" onClick={() => now && send({ type: "replay" })}><i className="fa-solid fa-rotate-right" aria-hidden="true" /></IconBtn>
         </div>
-        <div className="volrow">
-          <span className="vol-label">vol</span>
-          <input
-            className="slider"
-            type="range"
-            min={0}
-            max={100}
-            value={vol}
-            onChange={(e) => commitVol(Number(e.target.value))}
-            aria-label="volume"
-          />
-          <span className="vol-num mono">{vol}</span>
+
+        <div className="transport transport-utility">
+          <div
+            className="volmenu"
+            ref={volRef}
+            onPointerEnter={(e) => { if (e.pointerType === "mouse") setVolOpen(true); }}
+            onPointerLeave={(e) => { if (e.pointerType === "mouse") setVolOpen(false); }}
+          >
+            <button
+              className={"icon vol-toggle" + (volOpen ? " on" : "")}
+              aria-label="volume"
+              aria-expanded={volOpen}
+              title="volume"
+              onClick={() => setVolOpen((o) => !o)}
+            >
+              <i className={vol === 0 ? "fa-solid fa-volume-xmark" : vol < 50 ? "fa-solid fa-volume-low" : "fa-solid fa-volume-high"} aria-hidden="true" />
+            </button>
+            <div className={"vol-pop" + (volOpen ? " open" : "")}>
+              <input
+                className="slider"
+                type="range"
+                min={0}
+                max={100}
+                value={vol}
+                onChange={(e) => commitVol(Number(e.target.value))}
+                aria-label="volume level"
+              />
+              <span className="vol-num mono">{vol}</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1675,32 +1707,6 @@ const BlockedListM = React.memo(function BlockedList({ blocked, send, onClose }:
   );
 });
 
-function LanQrCard({ url, allowNet }: { url: string; allowNet: boolean }) {
-  const [open, setOpen] = React.useState(false);
-  React.useEffect(() => { if (!allowNet) setOpen(false); }, [allowNet]);
-  const shown = allowNet && open;
-  return (
-    <div className="lan-qr-card">
-      {shown ? (
-        <button type="button" className="lan-qr reveal" onClick={() => setOpen(false)} aria-label="hide qr and address" title="click to hide">
-          <QRCodeSVG value={url} size={132} marginSize={2} bgColor="#ffffff" fgColor="#101014" level="M" />
-        </button>
-      ) : (
-        <button type="button" className="lan-qr off reveal" onClick={() => allowNet && setOpen(true)} aria-label={allowNet ? "reveal qr and address" : "network is off"} title={allowNet ? "click to reveal" : "turn on network first"}>
-          <i className="fa-solid fa-qrcode" />
-          <span>{allowNet ? "click to reveal" : "turn on network"}</span>
-        </button>
-      )}
-      {shown ? (
-        <a className="lan-qr-url mono" href={url} target="_blank" rel="noreferrer">{url}</a>
-      ) : (
-        <span className="lan-qr-url mono masked">hidden on this screen</span>
-      )}
-      <span className="lan-qr-note">{allowNet ? (shown ? "click qr to hide" : "hidden until you click") : "network is off"}</span>
-    </div>
-  );
-}
-
 const SearchBoxM = React.memo(function SearchBox({ send, results, searchQ, notes }: { send: (m: Record<string, unknown>) => void; results: TrackResultShape[]; searchQ: string; notes: Record<string, TrackNote> }) {
   const [q, setQ] = React.useState("");
   const t = React.useRef<number | undefined>(undefined);
@@ -2025,7 +2031,7 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
   update: UpdateInfo;
   onClose: () => void;
 }) {
-  const [tab, setTab] = React.useState<"music" | "chat" | "themes" | "network" | "updates" | "logs" | "credits">("music");
+  const [tab, setTab] = React.useState<"music" | "chat" | "themes" | "updates" | "logs" | "credits">("music");
   const [tw, setTw] = React.useState(account?.twitchChannel ?? "");
   const [tt, setTt] = React.useState(account?.tiktokUser ?? "");
   const [cid, setCid] = React.useState("");
@@ -2038,7 +2044,6 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
   const [rateLimit, setRateLimit] = React.useState(String(app?.rateLimitSeconds ?? 15));
   const [cooldown, setCooldown] = React.useState(String(app?.globalCooldownSeconds ?? 5));
   const [apiKey, setApiKey] = React.useState("");
-  const [allowNet, setAllowNet] = React.useState(app?.allowNetwork ?? false);
   const [port, setPort] = React.useState(String(app?.port ?? 51324));
   const [defVol, setDefVol] = React.useState(String(app?.defaultVolume ?? 25));
   const [xfadeSecs, setXfadeSecs] = React.useState(String(app?.crossfadeSeconds ?? 4));
@@ -2058,7 +2063,6 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
       setMaxQuery(String(app.maxQueryLength ?? 100));
       setRateLimit(String(app.rateLimitSeconds ?? 15));
       setCooldown(String(app.globalCooldownSeconds ?? 5));
-      setAllowNet(app.allowNetwork ?? false);
       setPort(String(app.port ?? 51324));
       setDefVol(String(app.defaultVolume ?? 25));
       setXfadeSecs(String(app.crossfadeSeconds ?? 4));
@@ -2089,14 +2093,6 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
     setApiKey("");
   };
 
-  const saveNetwork = () => {
-    setErr("");
-    send({
-      type: "config",
-      allowNetwork: allowNet,
-      port: num(port, 51324),
-    });
-  };
 
   const num = (s: string, fallback: number) => {
     const n = Math.floor(Number(s));
@@ -2225,40 +2221,6 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
               </div>
             </>
           )}
-          {tab === "network" && (
-            <>
-              <div className="formrow">
-                <span className="field-label">phone remote</span>
-                <div className="modtoggles">
-                  <button className="mini tgl" onClick={() => setAllowNet((v) => !v)} aria-pressed={allowNet} title="open the dashboard to phones on the same wi-fi">allow network</button>
-                </div>
-                <p className="hint">anyone on the network gets the full dashboard. off keeps it on this pc only.</p>
-              </div>
-              <div className="formrow">
-                <label className="field-label" htmlFor="st-port">port</label>
-                <NumField id="st-port" value={port} onChange={setPort} min={1024} max={65535} />
-                <p className="hint">the number in the phone address.</p>
-              </div>
-              {(app?.lanIps ?? []).length > 0 && (
-                <div className="formrow">
-                  <span className="field-label">open on your phone</span>
-                  <p className="hint">one per network address on this PC. use the one on the same Wi-Fi as your phone. click to reveal.</p>
-                  <div className="lan-qr-list">
-                    {(app?.lanIps ?? []).map((ip) => {
-                      const url = "http://" + ip + ":" + (port.trim() || app?.port);
-                      return <LanQrCard key={ip} url={url} allowNet={allowNet} />;
-                    })}
-                  </div>
-                </div>
-              )}
-              <p className="hint">port and network changes need a restart to take effect.</p>
-              {err && <div className="form-err">{err}</div>}
-              <div className="modal-actions">
-                <button className="btn" onClick={saveNetwork}>save network</button>
-                <button className="btn ghost" onClick={() => send({ type: "restart" })} title="restarts the whole app">restart app</button>
-              </div>
-            </>
-          )}
           {tab === "music" && (
             <>
               <div className="group">
@@ -2359,6 +2321,7 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
                 <div className="logbar">
                   <button className="btn ghost" onClick={() => send({ type: "update", action: "check" })} disabled={busy || st === "available"}>{busy ? "working..." : "check for updates"}</button>
                   {st === "available" && <button className="btn" onClick={() => send({ type: "update", action: "apply" })}>install v{update.latest} and restart</button>}
+                  {update?.current && <button className="btn ghost" onClick={() => { localStorage.setItem("sh.pendingWhatsNew", update.current); window.location.reload(); }}>what's new</button>}
                 </div>
                 {st === "not-configured" && <p className="hint">updates are off. set <span className="mono">Updater.Feed</span> in Config.json to a version.json URL to enable them.</p>}
                 {st === "error" && <p className="hint">the last check failed. confirm the feed URL and your connection, then try again.</p>}

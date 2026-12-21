@@ -51,6 +51,12 @@ public sealed class Track
     public TrackResult Result { get; init; } = new();
     public string RequestedBy { get; init; } = "";
     public ChatPlatform? RequestedPlatform { get; init; }
+
+    // Radio picks remember the song they were chosen for. If the listener
+    // switches to a different song, a queued pick from the old mix is stale
+    // and gets rebuilt for the new one instead of playing off-genre.
+    public string? RadioAnchor { get; init; }
+
     public string Title => Result.Title;
     public string DurationLabel => Result.DurationLabel;
 }

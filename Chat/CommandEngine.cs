@@ -212,7 +212,7 @@ public sealed class CommandEngine
     }
 
     // Small fixed pool of searchers. Bounded so a burst of requests cannot
-    // spawn a yt-dlp process each, but wide enough that two people asking
+    // run resolver work each, but wide enough that two people asking
     // together both get served rather than one winning a coin flip.
     const int MaxWorkers = 3;
     const int MaxPending = 12;

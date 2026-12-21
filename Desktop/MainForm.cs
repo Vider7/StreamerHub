@@ -90,7 +90,7 @@ internal sealed class MainForm : Form
             _webView.CoreWebView2.NavigationCompleted += (_, e) =>
             {
                 if (!e.IsSuccess)
-                    Log.Warn($"webview nav failed: {e.WebErrorStatus} {_url}");
+                    Log.Warn($"webview nav failed: {e.WebErrorStatus} http://127.0.0.1:{new Uri(_url).Port}/");
             };
             _webView.Source = new Uri(_url);
         }

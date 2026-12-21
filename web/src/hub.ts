@@ -62,8 +62,6 @@ export type AppInfo = {
   crossfadeSeconds: number;
   audioDevice: string;
   port: number;
-  allowNetwork: boolean;
-  lanIps: string[];
   defaultVolume: number;
   tiktokUser: string;
   twitchChannel: string;
@@ -256,9 +254,9 @@ export function useHub() {
           }
           localStorage.removeItem("sh.updating");
           const pending = localStorage.getItem("sh.pendingWhatsNew") || "";
-          const showWhatsNew = !!ver && pending === ver; // only after an in-app update refresh
+          // Show after an in-app update refresh, or first time this version is seen.
+          const showWhatsNew = !!ver && (pending === ver || seen !== ver);
           if (pending) localStorage.removeItem("sh.pendingWhatsNew");
-          if (ver && !seen && !showWhatsNew) localStorage.setItem("sh.seenVersion", ver);
           setState({
             connected: true,
             applying: false,

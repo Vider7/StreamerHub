@@ -39,7 +39,7 @@ The port carries over the chat and music classes with only the amber color chang
 
 ## HTTP and WebSocket contract
 
-Kestrel binds loopback by default, or `0.0.0.0` when `AllowNetwork` is true. Routes:
+Kestrel binds loopback only. The dashboard is served with a per-run key: `MainForm` navigates to `/?k=<key>` and the backend sets an HttpOnly cookie for later asset requests. A plain request to `/` from a browser gets a 404. OBS still loads `/overlay.html`, and the local API and `/feed` stay reachable without the key. Routes:
 
 - `GET /api/health`: liveness probe.
 - `GET /api/stream/{id}`: audio stream for mpv.
@@ -49,7 +49,7 @@ Kestrel binds loopback by default, or `0.0.0.0` when `AllowNetwork` is true. Rou
 
 The first `/ws` message is `init` with `app`, `music`, `chat`, `activity`, `stats`, `conn`, `setup`, `account`, `theme`, `themeColor`, `cbmode`, and `update`. Later messages are events (`music`, `chat`, `notice`, `theme`, `update`, ...). The dashboard sends typed messages such as `search`, `play`, `config`, `restart`, and `update`.
 
-The hub accepts `update/restart` only from loopback peers, even when LAN access is enabled, because they can replace or terminate the app. Other dashboard actions remain available to remotes by design.
+The hub accepts `update/restart` only from loopback peers because they can replace or terminate the app. There is no LAN or phone client; `/ws` is otherwise open so the OBS overlay can receive state.
 
 ## Updater flow
 
@@ -134,7 +134,7 @@ dotnet publish WebView2DarkWindow.csproj -c Release -o dist
 
 ## Remaining work
 
-1. **Music helper updates.** `mpv` and `yt-dlp` are bundled from `tools/` at release time. There is no automatic updater for them; replace the binaries before running `release.ps1` when a new build is needed. `release.ps1 -NoTools` produces a lean app-only zip.
+1. **Music helper updates.** `mpv` is bundled from `tools/` at release time. There is no automatic updater for it; replace the binaries before running `release.ps1` when a new build is needed. `release.ps1 -NoTools` produces a lean app-only zip. Song resolve/search uses YoutubeExplode (no yt-dlp).
 2. **WebView2 Runtime bootstrap.** Published output does not install the Evergreen runtime. Add a bootstrapper or a fixed-runtime distribution if deploying to clean machines.
 3. **Global media keys.** Wired in `BackendHost` (play/pause, next, previous); `MediaKeys` skips any key another app already grabbed.
 4. **WebSocket close handshake.** The server currently drops the peer without echoing the close frame; harmless for data but noisy in clients.

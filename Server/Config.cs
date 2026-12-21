@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text.Json;
 
 namespace StreamerHub;
@@ -21,8 +21,7 @@ public sealed class TikTokConfig
 public sealed class MusicConfig
 {
     public string Command { get; set; } = "!sr";
-    public string YtDlpPath { get; set; } = "";
-    public string YtDlpCookiesFile { get; set; } = "";
+
     public string YoutubeApiKey { get; set; } = "";
     public int DefaultVolume { get; set; } = 25;
     public int MaxTrackMinutes { get; set; } = 10;
@@ -106,13 +105,6 @@ public sealed class AppConfig
     public string Theme { get; set; } = "amber";
     public string? ThemeColor { get; set; }
     public string CbMode { get; set; } = "off";
-    // False = dashboard on this PC only. True = also open it to your local
-    // network (phone on the same Wi-Fi); the app opens the firewall port
-    // itself on startup (needs admin once - it tells you in the log if so).
-    public bool AllowNetwork { get; set; }
-    public bool AutoOpenBrowser { get; set; } = true;
-    // Set after the first-run tab opens, so restarts stay tab-free.
-    public bool BrowserOpened { get; set; }
     public TwitchConfig Twitch { get; set; } = new();
     public TikTokConfig TikTok { get; set; } = new();
     public MusicConfig Music { get; set; } = new();
@@ -148,7 +140,12 @@ public sealed class AppConfig
             {
                 try
                 {
-                    File.WriteAllText(Path.Combine(AppPaths.BaseDir, "Config.json"), JsonSerializer.Serialize(this, JsonOpts));
+                    var path = Path.Combine(AppPaths.BaseDir, "Config.json");
+                    // Write-then-replace so reopening the app mid-save can't
+                    // read a half-written config and miss a just-liked song.
+                    var tmp = path + ".tmp";
+                    File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
+                    File.Move(tmp, path, true);
                     return;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 2)

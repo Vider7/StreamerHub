@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using TikTokLiveSharp.Client;
 using TikTokLiveSharp.Client.Config;
 using TikTokLiveSharp.Debugging;
@@ -137,32 +137,52 @@ public sealed class TikTokChatService : IDisposable
         };
         c.OnGiftMessage += (t, e) =>
         {
-            var name = e.User?.UniqueId ?? "?";
-            var gift = e.Gift?.Name ?? "gift";
-            var cost = (long)(e.Gift?.DiamondCost ?? 0);
-            var streak = Math.Max(e.RepeatCount, e.Amount); // protocol returns the combo's cumulative running total
-            if (streak <= 0) return;                        // stripped/unusable frame, nothing to count
+            try
+            {
+                var name = e.User?.UniqueId ?? "?";
+                var gift = e.Gift?.Name ?? "gift";
+                var giftId = e.GiftId != 0 ? e.GiftId : (e.Gift?.Id ?? 0);
+                var cost = (long)(e.Gift?.DiamondCost ?? 0);
+                // TikTokLiveSharp versions expose different counters; use the largest sane one.
+                var streak = Math.Max(e.RepeatCount, e.Amount);
+                if (streak <= 0) streak = 1;
 
-            var key = (name, e.GiftId);
-            var last = _streakTally.TryGetValue(key, out var prev) ? prev : 0L;
-            if (streak < last && streak <= 1)               // a new streak restarted for the same giver+gift
-            {
-                last = 0;
-                _streakTally.TryRemove(key, out _);
-            }
-            if (streak > last)
-            {
-                var delta = streak - last;
+                // Some gifts are streakable and emit intermediate frames; count only final frame for streakables.
+                var streakable = e.Gift?.Type == 1; // TikTokLiveSharp gift type 1 = streakable
+                if (streakable && !e.StreakEnd)
+                {
+                    // Keep latest seen count but don't count yet.
+                    _streakTally[(name, giftId)] = Math.Max(_streakTally.TryGetValue((name, giftId), out var seen) ? seen : 0L, streak);
+                    return;
+                }
+
+                var key = (name, giftId);
+                var last = _streakTally.TryGetValue(key, out var prev) ? prev : 0L;
+                if (streak < last && streak <= 1)
+                {
+                    last = 0;
+                    _streakTally.TryRemove(key, out _);
+                }
+
+                var delta = streak > last ? (streak - last) : (last == 0 ? streak : 0);
+                if (delta <= 0 && streakable && e.StreakEnd)
+                {
+                    // End frame can repeat last total; if never counted, count the total once.
+                    delta = streak;
+                }
+                if (delta <= 0) { if (e.StreakEnd) _streakTally.TryRemove(key, out _); return; }
+
                 var diamonds = cost * delta;
                 _streakTally[key] = streak;
                 _hub.AddStat(0, delta, diamonds, 0, 0, 0);
-                if (diamonds > 0)
-                {
-                    _hub.Activity($"{name} sent {streak}x {gift}", "#FF9F1C", "gift");
-                }
-                Log.Info($"tiktok gift: {name} {gift} streak={streak} delta={delta} diamonds={diamonds}");
+                _hub.Activity($"{name} sent {streak}x {gift}" + (diamonds > 0 ? $" ({diamonds} diamonds)" : ""), "#FF9F1C", "gift");
+                Log.Info($"tiktok gift: {name} {gift} id={giftId} streak={streak} delta={delta} cost={cost} diamonds={diamonds} streakable={streakable} streakEnd={e.StreakEnd}");
+                if (e.StreakEnd || !streakable) _streakTally.TryRemove(key, out _);
             }
-            if (e.StreakEnd) _streakTally.TryRemove(key, out _);
+            catch (Exception ex)
+            {
+                Log.Warn("tiktok gift parse failed: " + ex.Message);
+            }
         };
         c.OnFollow += (_, e) =>
         {

@@ -1,14 +1,12 @@
-# Builds a StreamerHub release and writes the update feed.
+﻿# Builds a StreamerHub release and writes the update feed.
 #
 #   .\release.ps1                 bump patch, build, publish release + dist\feed
 #   .\release.ps1 -Version 2.0.1  bump to a specific version
 #   .\release.ps1 -BaseUrl https://example.com/feed
 #                                 override the asset base url
 #   .\release.ps1 -NoTools        build an app-only zip (music stays off until
-#                                 mpv + yt-dlp are added to tools\)
-#
-# The zip includes tools\mpv and tools\yt-dlp by default so a fresh install
-# can play requests without extra downloads.
+# mpv is bundled by default so a fresh install can play requests without extra downloads.
+# (yt-dlp is not used.)
 #
 # Output:
 #   release\StreamerHub-win-x64.zip   the artifact to upload / serve
@@ -76,14 +74,13 @@ if (-not (Test-Path $exe)) { throw "publish produced no StreamerHub.exe" }
 $tools = Join-Path $stage "tools"
 if ($NoTools) {
     # Intentional app-only build. Fresh installs will have no music until
-    # mpv + yt-dlp are placed in tools\ next to the exe.
+    # mpv is placed in tools\ next to the exe.
     if (Test-Path $tools) { Remove-Item $tools -Recurse -Force }
 }
 else {
     $mpv = Join-Path $tools "mpv\mpv.exe"
-    $ytdlp = Join-Path $tools "yt-dlp.exe"
-    if (-not (Test-Path $mpv) -or -not (Test-Path $ytdlp)) {
-        throw "release needs tools\mpv\mpv.exe and tools\yt-dlp.exe (or pass -NoTools)"
+    if (-not (Test-Path $mpv)) {
+        throw "release needs tools\mpv\mpv.exe (or pass -NoTools)"
     }
 }
 

@@ -10,9 +10,21 @@ popd
 
 echo.
 echo Publishing self-contained single-file app...
+set CFG_BACKUP=
+set CFG_SRC=
+if exist dist\Config.json set CFG_SRC=dist\Config.json
+if not defined CFG_SRC if exist Config.json set CFG_SRC=Config.json
+if defined CFG_SRC (
+  copy /y "%CFG_SRC%" "%TEMP%\StreamerHub.Config.backup.json" >nul
+  set CFG_BACKUP=1
+)
 if exist dist rmdir /s /q dist
-dotnet publish WebView2DarkWindow.csproj -c Release -o dist
+dotnet publish WebView2DarkWindow.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist
 if errorlevel 1 goto :fail
+if "%CFG_BACKUP%"=="1" (
+  if not exist dist mkdir dist
+  copy /y "%TEMP%\StreamerHub.Config.backup.json" dist\Config.json >nul
+)
 if not exist dist\StreamerHub.exe goto :fail
 
 echo.
@@ -23,9 +35,7 @@ if not exist dist\wwwroot\index.html (
 if not exist dist\Config.json (
   echo Note: Config.json is missing from dist.
 )
-if not exist dist\tools\yt-dlp.exe (
-  echo Note: yt-dlp.exe is missing from dist\tools. Search and playback need it.
-)
+
 if not exist dist\tools\mpv\mpv.exe (
   echo Note: mpv.exe is missing from dist\tools\mpv. Music playback needs it.
 )

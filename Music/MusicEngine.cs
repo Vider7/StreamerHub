@@ -1,4 +1,4 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 
 namespace StreamerHub;
 
@@ -207,7 +207,7 @@ public sealed class MusicEngine
     }
 
     // Track ids reach the filesystem (precache/<id>.bin) and shell out to
-    // yt-dlp, so anything but a plain id never enters the engine.
+    // external processes, so anything but a plain id never enters the engine.
     static bool ValidId(string? id) =>
         !string.IsNullOrEmpty(id) && id.Length <= 128
         && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
@@ -294,6 +294,7 @@ public sealed class MusicEngine
         {
             return "already got it - " + dupe;
         }
+        bool started = false;
         lock (_queue)
         {
             if (_queue.Count >= _cfg.MaxQueueLength)
@@ -301,11 +302,19 @@ public sealed class MusicEngine
                 return "queue is full (" + _cfg.MaxQueueLength + ")";
             }
             _queue.Add(new Track { Result = result, RequestedBy = by, RequestedPlatform = platform });
+            started = NowPlaying == null;
         }
         StateChanged?.Invoke();
         BeginOrNext();
         PrefetchNext();
-        return "queued at #" + _queue.Count + ": " + result.Title;
+        // Resolve + warm cache immediately so playback/search->queue feels instant.
+        _ = Task.Run(async () =>
+        {
+            try { await _resolver.ResolveAudioUrlAsync(result.Id); } catch { }
+            try { await AudioStream.PrewarmAsync(this, result.Id); } catch { }
+            try { AudioCache.PrefetchMany(this, NowPlaying?.Result.Id ?? "", QueueSnapshot.Take(2).Select(t => t.Result.Id).ToList()); } catch { }
+        });
+        return (started ? "playing: " : "queued at #" + QueueCount + ": ") + result.Title;
     }
 
     public async Task<List<TrackResult>> SearchAsync(string query, CancellationToken ct = default)
@@ -313,10 +322,6 @@ public sealed class MusicEngine
 
 public async Task<string?> ResolveAudioUrlAsync(string id)
    => await _resolver.ResolveAudioUrlAsync(id);
-
-   // Used by the stream handler's retry: bypasses the fast path entirely.
-   public async Task<string?> ResolveAudioUrlViaYtDlpAsync(string id)
-   => await _resolver.ResolveViaYtDlpForcedAsync(id);
 
 void BeginOrNext()
     {
@@ -401,6 +406,8 @@ void BeginOrNext()
 
     void SetNowPlaying(Track track, double position = 0, bool playing = true)
     {
+        _autoAdvanceBlocked = false;
+        _failStreak = 0;
         NowPlaying = track;
         Position = Math.Max(0, position);
         Playing = playing;
@@ -410,6 +417,7 @@ void BeginOrNext()
         _generation++;
         _radioEarlyFor = null;
         _cfg.LastPlayed = ToLastPlayed(track, Position, Playing);
+        RefreshRadioForCurrent();
         StateChanged?.Invoke();
         Notice?.Invoke("playing: " + track.Title + (track.RequestedBy.Length > 0 ? " (by " + track.RequestedBy + ")" : ""));
         PrefetchNext();
@@ -420,11 +428,19 @@ void BeginOrNext()
         Track? next;
         lock (_queue)
         {
-            if (NowPlaying == null || _queue.Count == 0) return null;
+            if (NowPlaying == null || (_queue.Count == 0 && _redo.Count == 0)) return null;
             _history.Add(NowPlaying);
             if (_history.Count > 30) _history.RemoveAt(0);
-            next = _queue[0];
-            _queue.RemoveAt(0);
+            if (_redo.Count > 0)
+            {
+                next = _redo[^1];
+                _redo.RemoveAt(_redo.Count - 1);
+            }
+            else
+            {
+                next = _queue[0];
+                _queue.RemoveAt(0);
+            }
             NowPlaying = next;
             Position = 0;
             Playing = true;
@@ -432,10 +448,43 @@ void BeginOrNext()
             _radioEarlyFor = null;
             _cfg.LastPlayed = ToLastPlayed(next, 0, true);
         }
+        RefreshRadioForCurrent();
         StateChanged?.Invoke();
         Notice?.Invoke("playing: " + next.Result.Title + (next.RequestedBy.Length > 0 ? " (by " + next.RequestedBy + ")" : ""));
         PrefetchNext();
         return next;
+    }
+
+    // Radio picks are tied to the song they were chosen for. Manual play,
+    // going back, or jumping into the queue can leave a pick from an older
+    // song at the front; drop those so the next song follows what is playing.
+    // User-requested tracks are never touched.
+    void RefreshRadioForCurrent()
+    {
+        string? cur;
+        var dropped = 0;
+        lock (_queue)
+        {
+            cur = NowPlaying?.Result.Id;
+            if (cur != null)
+            {
+                for (var i = _queue.Count - 1; i >= 0; i--)
+                {
+                    var t = _queue[i];
+                    if (!string.Equals(t.RequestedBy, "radio", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (t.RadioAnchor != null && string.Equals(t.RadioAnchor, cur, StringComparison.Ordinal)) continue;
+                    _queue.RemoveAt(i);
+                    dropped++;
+                }
+                if (_radioPool.Count > 0 && _radioPoolAnchor != null && !string.Equals(_radioPoolAnchor, cur, StringComparison.Ordinal))
+                {
+                    _radioPool.Clear();
+                    _radioPoolAnchor = null;
+                }
+            }
+        }
+        if (dropped > 0)
+            Log.Info("radio: dropped " + dropped + " queued pick(s) chosen for a different song; rebuilding for " + cur);
     }
 
     void PrefetchNext()
@@ -445,18 +494,21 @@ void BeginOrNext()
         lock (_queue)
         {
             cur = NowPlaying?.Result.Id;
-            // Full audio download for the next track only: three parallel
-            // full downloads split bandwidth and all finish slower, which is
-            // exactly what double-skips run into. Tracks further out only
-            // need their URL warmed, which PrewarmNext already covers.
+            // Download the current track (if it isn't cached yet) so a manual
+            // play/skip can start from the growing local file instead of waiting
+            // on a cold resolve + upstream open. Keep only one upcoming full
+            // download to avoid splitting bandwidth on rapid skips.
             upcoming = _queue.Take(1).Select(t => t.Result.Id).ToList();
         }
-        if (upcoming.Count > 0)
+        var wanted = new List<string>();
+        if (!string.IsNullOrEmpty(cur) && !AudioCache.TryGet(cur, out _, out _)) wanted.Add(cur);
+        foreach (var id in upcoming)
+            if (!wanted.Contains(id)) wanted.Add(id);
+        if (wanted.Count > 0 || !string.IsNullOrEmpty(cur))
         {
-            AudioCache.PrefetchMany(this, cur ?? "", upcoming);
-            return;
+            AudioCache.PrefetchMany(this, cur ?? "", wanted);
         }
-        if (cur != null) StartRadioEarlyFill();
+        if (upcoming.Count == 0 && cur != null) StartRadioEarlyFill();
     }
 
     static LastPlayedState ToLastPlayed(Track track, double position, bool playing) => new()
@@ -475,7 +527,13 @@ void BeginOrNext()
         lock (_queue)
         {
             _generation++;
-            _queue.Clear();
+            // Keep the queue intact so a manual play doesn't wipe what's lined up.
+            // Push current into history so Prev can return to it.
+            if (NowPlaying != null)
+            {
+                _history.Add(NowPlaying);
+                if (_history.Count > 30) _history.RemoveAt(0);
+            }
             _redo.Clear();
         }
         SetNowPlaying(new Track { Result = result, RequestedBy = "you", RequestedPlatform = null });
@@ -500,6 +558,7 @@ void BeginOrNext()
     static readonly TimeSpan FailStreakPause = TimeSpan.FromSeconds(8);
     int _failStreak;
     DateTime _failResumeAt = DateTime.MinValue;
+    bool _autoAdvanceBlocked;
 
     public void OnClientFailed()
     {
@@ -508,14 +567,19 @@ void BeginOrNext()
         _failStreak++;
         if (_failStreak >= FailStreakLimit)
         {
-            _failStreak = 0;
+            _autoAdvanceBlocked = true;
             _failResumeAt = DateTime.UtcNow.Add(FailStreakPause);
-            EndCurrent();
-            Log.Warn("music: " + FailStreakLimit + " tracks failed in a row; pausing " +
-                (int)FailStreakPause.TotalSeconds + "s before trying again");
-            Notice?.Invoke("several songs would not load - pausing briefly");
+            Log.Warn("music: " + FailStreakLimit + " tracks failed in a row; stopping auto-skip. last=" + t.Result.Id + " title=" + t.Title);
+            lock (_queue)
+            {
+                NowPlaying = null;
+                Position = 0;
+                Playing = false;
+                _generation++;
+            }
+            _cfg.LastPlayed = null;
+            Notice?.Invoke("playback failed for multiple tracks. Auto-skip stopped - check logs/connection, then retry.");
             StateChanged?.Invoke();
-            _ = ResumeAfterFailuresAsync();
             return;
         }
         EndCurrent();
@@ -540,22 +604,46 @@ void BeginOrNext()
     void EndCurrent()
     {
         Track? next = null;
+        Track? repeat = null;
         lock (_queue)
         {
             if (NowPlaying == null) return;
+            if (_autoAdvanceBlocked) return;
             _history.Add(NowPlaying);
             if (_history.Count > 30) _history.RemoveAt(0);
-            NowPlaying = null;
-            Position = 0;
-            Playing = false;
-            _generation++;
-            _redo.Clear();
-            if (_queue.Count > 0)
+
+            // Natural end: repeat-one restarts current track when queue is empty.
+            if (_cfg.LoopOne && _redo.Count == 0 && _queue.Count == 0)
             {
-                next = _queue[0];
-                _queue.RemoveAt(0);
+                repeat = NowPlaying;
+            }
+            else
+            {
+                NowPlaying = null;
+                Position = 0;
+                Playing = false;
+                _generation++;
+                // If we came here via Prev, return to the interrupted track first,
+                // then continue with the real queue.
+                if (_redo.Count > 0)
+                {
+                    next = _redo[^1];
+                    _redo.RemoveAt(_redo.Count - 1);
+                }
+                else if (_queue.Count > 0)
+                {
+                    next = _queue[0];
+                    _queue.RemoveAt(0);
+                }
             }
         }
+
+        if (repeat != null)
+        {
+            SetNowPlaying(repeat);
+            return;
+        }
+
         if (next != null)
         {
             SetNowPlaying(next);
@@ -570,7 +658,10 @@ void BeginOrNext()
 
     public void Skip()
     {
+        _autoAdvanceBlocked = false;
+        _failStreak = 0;
         Track? next = null;
+        Track? repeat = null;
         lock (_queue)
         {
             if (_redo.Count > 0)
@@ -590,17 +681,35 @@ void BeginOrNext()
                     _history.Add(NowPlaying);
                     if (_history.Count > 30) _history.RemoveAt(0);
                 }
-                NowPlaying = null;
-                Position = 0;
-                Playing = false;
-                _generation++;
-                if (_queue.Count > 0)
+
+                // Repeat-one means "keep replaying this track", but manual skip should
+                // still advance when another track exists. If nothing is queued, restart it.
+                if (_cfg.LoopOne && NowPlaying != null && _queue.Count == 0)
                 {
-                    next = _queue[0];
-                    _queue.RemoveAt(0);
+                    repeat = NowPlaying;
+                }
+                else
+                {
+                    NowPlaying = null;
+                    Position = 0;
+                    Playing = false;
+                    _generation++;
+                    if (_queue.Count > 0)
+                    {
+                        next = _queue[0];
+                        _queue.RemoveAt(0);
+                    }
                 }
             }
         }
+
+        if (repeat != null)
+        {
+            // Force a real reload/restart even though the track id is unchanged.
+            SetNowPlaying(repeat);
+            return;
+        }
+
         if (next != null)
         {
             SetNowPlaying(next);
@@ -608,6 +717,8 @@ void BeginOrNext()
         else
         {
             _cfg.LastPlayed = null;
+            _radioEarlyFor = null;
+            lock (_queue) { _radioPool.Clear(); _radioPoolAnchor = null; }
             StateChanged?.Invoke();
             StartRadioFill();
         }
@@ -649,16 +760,31 @@ void BeginOrNext()
     public string? RemoveAt(int index)
     {
         string? removed = null;
+        var removedRadio = false;
+        var shouldRefill = false;
         lock (_queue)
         {
             if (index >= 0 && index < _queue.Count)
             {
-                removed = _queue[index].Title;
+                var t = _queue[index];
+                removed = t.Title;
+                removedRadio = string.Equals(t.RequestedBy, "radio", StringComparison.OrdinalIgnoreCase);
                 _queue.RemoveAt(index);
+                shouldRefill = _queue.Count == 0;
+                if (shouldRefill)
+                {
+                    // Allow immediate refill for the same currently playing track.
+                    _radioEarlyFor = null;
+                }
             }
         }
         StateChanged?.Invoke();
         PrefetchNext();
+        if (removedRadio || shouldRefill)
+        {
+            if (NowPlaying != null) StartRadioEarlyFill();
+            else StartRadioFill();
+        }
         return removed;
     }
 
@@ -668,9 +794,14 @@ void BeginOrNext()
         {
             if (_queue.Count == 0) return;
             _queue.Clear();
+            _radioEarlyFor = null;
+            _radioPool.Clear();
+            _radioPoolAnchor = null;
         }
         StateChanged?.Invoke();
         PrefetchNext();
+        if (NowPlaying != null) StartRadioEarlyFill();
+        else StartRadioFill();
     }
 
     // Jump a queued song straight to now-playing: the interrupted track goes
@@ -728,7 +859,9 @@ void BeginOrNext()
         lock (_queue)
         {
             cur = NowPlaying?.Result.Id;
-            if (cur == null || !_cfg.AutoNextRadio || _cfg.LoopOne || _queue.Count > 0 || _radioBusy || _radioEarlyFor == cur) return;
+            if (cur == null || !_cfg.AutoNextRadio || _cfg.LoopOne || _queue.Count > 0) return;
+            if (_radioEarlyFor == cur && !_radioBusy) return;
+            if (_radioBusy) { _radioQueued = true; return; }
             _radioEarlyFor = cur;
             _radioBusy = true;
         }
@@ -764,17 +897,32 @@ void BeginOrNext()
         catch (Exception ex)
         {
             Log.Warn("radio early fill failed: " + ex.Message);
+            lock(_queue){ if(_radioEarlyFor==currentId) _radioEarlyFor=null; }
         }
         finally
         {
             bool again;
+            string? retryFor = null;
             lock (_queue)
             {
                 _radioBusy = false;
                 again = _radioQueued;
                 _radioQueued = false;
+                var now = NowPlaying?.Result.Id;
+                // The song changed while this mix was loading. Don't leave the
+                // old mix queued: start over for the song actually playing.
+                if (_cfg.AutoNextRadio && !_cfg.LoopOne && now != null && !string.Equals(now, currentId, StringComparison.Ordinal)
+                    && _queue.Count == 0 && _radioEarlyFor != now)
+                {
+                    _radioEarlyFor = now;
+                    _radioBusy = true;
+                    retryFor = now;
+                    again = false;
+                }
             }
             if (again) StartRadioFill();
+            else if (retryFor != null) _ = Task.Run(() => FillRadioEarlyAsync(retryFor));
+            else { lock (_queue) { if (_cfg.AutoNextRadio && !_cfg.LoopOne && NowPlaying?.Result.Id == currentId && _queue.Count == 0) _radioEarlyFor = null; } }
         }
     }
 
@@ -799,7 +947,7 @@ void BeginOrNext()
             var done = await Task.WhenAny(task, Task.Delay(RadioMixTimeout));
             if (done != task)
             {
-                // Abandoned, not cancelled: the yt-dlp process finishes on its
+                // Abandoned, not cancelled: in-flight resolve work finishes on its
                 // own and gets logged, we just stop waiting on it.
                 Log.Warn("radio mix for " + anchor + ": timed out after "
                     + (int)RadioMixTimeout.TotalSeconds + "s, keeping current pool");
@@ -820,7 +968,7 @@ void BeginOrNext()
 
     // Leftover candidates from the last related-mix fetch (YouTube returns
     // up to 30, radio plays one). Popping these first means most radio
-    // transitions cost zero yt-dlp runs. The pool belongs to the anchor it
+    // transitions cost zero extra resolve runs. The pool belongs to the anchor it
     // was fetched for: play something else yourself and it goes stale, so a
     // mismatched anchor drops it and fetches fresh instead of queuing the
     // old genre forever.
@@ -845,7 +993,6 @@ void BeginOrNext()
         }
         var pick = PickRadioTrack(pool, anchor);
         if (pick == null) return null;
-        lock (_queue) _radioPoolAnchor = pick.Result.Id;
         Log.Info("radio pooled: " + pick.Result.Title);
         return pick;
     }
@@ -855,6 +1002,7 @@ void BeginOrNext()
         List<string> seenTitles;
         HashSet<string> used;
         HashSet<string> recentChannels;
+        Track? anchorTrack;
         lock (_queue)
         {
             seenTitles = new List<string>();
@@ -869,7 +1017,31 @@ void BeginOrNext()
                 if (!string.IsNullOrWhiteSpace(h.Result.Channel)) recentChannels.Add(h.Result.Channel.Trim());
             if (NowPlaying != null && !string.IsNullOrWhiteSpace(NowPlaying.Result.Channel))
                 recentChannels.Add(NowPlaying.Result.Channel.Trim());
+            anchorTrack = NowPlaying?.Result.Id == anchor
+                ? NowPlaying
+                : _history.LastOrDefault(h => h.Result.Id == anchor);
         }
+        var anchorTitle = NormalizeTitle(anchorTrack?.Result.Title);
+        var anchorChannel = (anchorTrack?.Result.Channel ?? "").Trim();
+        var anchorWords = new HashSet<string>(
+            anchorTitle.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length >= 3),
+            StringComparer.OrdinalIgnoreCase);
+
+        // YouTube's related mix is ordered by closeness. Keep that as the
+        // baseline, but boost title/artist matches so a mix can't drift into
+        // an unrelated popular artist after a few tracks.
+        int Score((TrackResult R, int Rank) e)
+        {
+            var score = 40 - e.Rank;
+            if (anchorChannel.Length > 0 && string.Equals((e.R.Channel ?? "").Trim(), anchorChannel, StringComparison.OrdinalIgnoreCase))
+                score += 25;
+            if (anchorWords.Count > 0)
+                score += NormalizeTitle(e.R.Title).Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    .Count(w => w.Length >= 3 && anchorWords.Contains(w)) * 12;
+            if (recentChannels.Contains((e.R.Channel ?? "").Trim())) score -= 8;
+            return score;
+        }
+
         var eligible = new List<(TrackResult R, int Rank)>();
         var rank = 0;
         foreach (var r in found)
@@ -883,35 +1055,38 @@ void BeginOrNext()
             eligible.Add((r, rank));
         }
         if (eligible.Count == 0) return null;
-        // Weighted shuffle: earlier YouTube results are closer matches, so
-        // they weigh more. Same artist as recent plays is de-prioritized so
-        // it can still appear, just not over and over.
-        var varied = eligible.Where(e =>
-            string.IsNullOrWhiteSpace(e.R.Channel) || !recentChannels.Contains(e.R.Channel.Trim())).ToList();
-        var pool = varied.Count > 0 ? varied : eligible;
-        var maxRank = found.Count + 1;
-        var total = 0;
-        foreach (var e in pool) total += maxRank - e.Rank;
-        var roll = Random.Shared.Next(total);
-        var winner = pool[^1].R;
-        foreach (var e in pool)
+        // Keep results close to the current track/artist. If the mix drifts,
+        // prefer same-channel or title-word overlap instead of random genre jumps.
+        var close = eligible.Where(e =>
         {
-            roll -= maxRank - e.Rank;
-            if (roll < 0) { winner = e.R; break; }
-        }
-        // Stash the runners-up for the next fill instead of fetching again.
+            var sameChannel = anchorChannel.Length > 0 && string.Equals((e.R.Channel ?? "").Trim(), anchorChannel, StringComparison.OrdinalIgnoreCase);
+            if (sameChannel) return true;
+            if (anchorWords.Count == 0) return false;
+            var words = NormalizeTitle(e.R.Title).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return words.Any(w => w.Length >= 3 && anchorWords.Contains(w));
+        }).ToList();
+        var basePool = close.Count > 0 ? close : eligible;
+        var ranked = basePool
+            .OrderByDescending(Score)
+            .ThenBy(e => recentChannels.Contains((e.R.Channel ?? "").Trim()) ? 1 : 0)
+            .ThenBy(e => e.Rank)
+            .ToList();
+        // Pick randomly from the top related slice so radio feels varied but stays on-genre.
+        var top = ranked.Take(Math.Min(12, ranked.Count)).ToList();
+        var winner = top[Random.Shared.Next(top.Count)].R;
+        // Stash the runners-up for THIS song. When a different song starts,
+        // the pool is stale and a fresh mix is fetched instead.
         lock (_queue)
         {
             _radioPool.Clear();
-            _radioPoolAnchor = winner.Id;
-            foreach (var e in eligible)
-            {
-                if (e.R.Id == winner.Id) continue;
-                if (_radioPool.Count >= 30) break;
-                _radioPool.Add(e.R);
-            }
+            _radioPoolAnchor = anchor;
+            var rest = ranked.Where(e => e.R.Id != winner.Id)
+                .Take(30)
+                .OrderBy(_ => Random.Shared.Next())
+                .ToList();
+            foreach (var e in rest) _radioPool.Add(e.R);
         }
-        return new Track { Result = winner, RequestedBy = "radio", RequestedPlatform = null };
+        return new Track { Result = winner, RequestedBy = "radio", RequestedPlatform = null, RadioAnchor = anchor };
     }
 
     async Task FillRadioAsync()
@@ -939,13 +1114,21 @@ void BeginOrNext()
                 var found = await FetchRadioMixAsync(anchor);
                 if (found.Count == 0)
                 {
-                    // Timeout or failure: leave the pool untouched so the next
-                    // advance can retry, and stop here rather than looping.
                     Notice?.Invoke("radio: could not load new suggestions, will retry");
-                    lock (_queue) _radioBusy = false;
+                    bool again;
+                    lock (_queue) { _radioBusy = false; again = _radioQueued; _radioQueued = false; }
+                    if (again) _ = Task.Run(FillRadioAsync);
+                    else _ = Task.Run(async () => { await Task.Delay(4000); try { StartRadioFill(); } catch { } });
                     return;
                 }
                 pick = PickRadioTrack(found, anchor);
+                if (pick == null)
+                {
+                    // Bad/stale pool anchor or all filtered out: reset and retry with fresh mix.
+                    lock (_queue) { _radioPool.Clear(); _radioPoolAnchor = null; }
+                    found = await FetchRadioMixAsync(anchor);
+                    pick = PickRadioTrack(found, anchor);
+                }
             }
             var added = false;
             if (pick != null)
@@ -963,6 +1146,8 @@ void BeginOrNext()
             {
                 StateChanged?.Invoke();
                 BeginOrNext();
+                PrefetchNext();
+                _ = Task.Run(async () => { try { await _resolver.ResolveAudioUrlAsync(pick!.Result.Id); await AudioStream.PrewarmAsync(this, pick!.Result.Id); } catch { } });
                 Notice?.Invoke("radio next");
             }
             else if (pick == null)
@@ -989,6 +1174,8 @@ void BeginOrNext()
                 _radioQueued = false;
             }
             if (again) _ = Task.Run(FillRadioAsync);
+            else if (NowPlaying == null && QueueCount == 0 && _cfg.AutoNextRadio && !_cfg.LoopOne)
+                _ = Task.Run(async () => { await Task.Delay(1500); try { StartRadioFill(); } catch { } });
         }
     }
 

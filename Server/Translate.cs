@@ -76,12 +76,57 @@ public static class Translate
         }
     }
 
+    static async Task<(string Text, string Source)?> GoogleClients5Async(string text, string target)
+    {
+        try
+        {
+            var url = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl="
+                + Uri.EscapeDataString(target) + "&q=" + Uri.EscapeDataString(text);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0");
+            using var resp = await Http.SendAsync(req);
+            if (!resp.IsSuccessStatusCode) return null;
+            var body = await resp.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            // Common shapes: [["translated","es"], ...] or ["translated"]
+            if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+            {
+                var first = root[0];
+                if (first.ValueKind == JsonValueKind.Array && first.GetArrayLength() > 0)
+                {
+                    var translated = first[0].GetString() ?? "";
+                    var source = first.GetArrayLength() > 1 && first[1].ValueKind == JsonValueKind.String
+                        ? (first[1].GetString() ?? "")
+                        : "";
+                    if (translated.Length > 0) return (translated, source);
+                }
+                else if (first.ValueKind == JsonValueKind.String)
+                {
+                    var translated = first.GetString() ?? "";
+                    if (translated.Length > 0) return (translated, "");
+                }
+            }
+            else if (root.ValueKind == JsonValueKind.String)
+            {
+                var translated = root.GetString() ?? "";
+                if (translated.Length > 0) return (translated, "");
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     static async Task<(string Text, string Source)?> MyMemoryAsync(string text, string source, string target)
     {
         try
         {
+            var pairSource = string.IsNullOrWhiteSpace(source) ? "en" : source; // MyMemory has no reliable auto-detect
             var url = "https://api.mymemory.translated.net/get?q=" + Uri.EscapeDataString(text)
-                + "&langpair=" + Uri.EscapeDataString(source) + "|" + Uri.EscapeDataString(target);
+                + "&langpair=" + Uri.EscapeDataString(pairSource) + "|" + Uri.EscapeDataString(target);
             using var resp = await Http.GetAsync(url);
             if (!resp.IsSuccessStatusCode) return null;
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
@@ -91,9 +136,10 @@ public static class Translate
             if (translated.Length == 0
                 || translated.StartsWith("QUERY LENGTH LIMIT", StringComparison.OrdinalIgnoreCase)
                 || translated.StartsWith("MYMEMORY WARNING", StringComparison.OrdinalIgnoreCase)
-                || translated.StartsWith("INVALID EMAIL", StringComparison.OrdinalIgnoreCase))
+                || translated.StartsWith("INVALID EMAIL", StringComparison.OrdinalIgnoreCase)
+                || translated.Contains("INVALID SOURCE LANGUAGE", StringComparison.OrdinalIgnoreCase))
                 return null;
-            return (translated, "");
+            return (translated, pairSource);
         }
         catch
         {
@@ -128,12 +174,20 @@ public static class Translate
                 translated = fast.Text;
                 source = fast.Source;
             }
-            catch { }
+            catch (Exception ex) { Log.Warn("translate google failed: " + ex.Message); }
+
+            if (translated.Length == 0)
+            {
+                var c5 = await GoogleClients5Async(text, target);
+                if (c5 != null) (translated, source) = c5.Value;
+            }
+
             if (translated.Length == 0)
             {
                 var mirror = await LingvaAsync(text, target);
                 if (mirror != null) (translated, source) = mirror.Value;
             }
+
             if (translated.Length == 0)
             {
                 try
@@ -142,8 +196,9 @@ public static class Translate
                     translated = retry.Text;
                     source = retry.Source;
                 }
-                catch { }
+                catch (Exception ex) { Log.Warn("translate google retry failed: " + ex.Message); }
             }
+
             if (translated.Length == 0 && source.Length > 0 && source != target)
             {
                 var mm = await MyMemoryAsync(text, source, target);

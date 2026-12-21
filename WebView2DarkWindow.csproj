@@ -29,13 +29,16 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
     <PackageReference Include="TikTokLive_Sharp" Version="1.2.3" />
     <PackageReference Include="TwitchLib.Client" Version="3.3.1" />
+    <PackageReference Include="YoutubeExplode" Version="6.6.4" />
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Ship as real files next to the exe (not extracted/bundled ambiguously) -->
     <Content Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="Assets\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="version.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('version.txt')" />
-    <Content Include="Config.json" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('Config.json')" />
+    <!-- Never copy Config.json into dist on build/publish: dist\Config.json is user-owned runtime state. -->
+    <None Include="Config.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" Condition="Exists('Config.json')" />
     <Content Include="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="licenses\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="tools\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('tools')" />

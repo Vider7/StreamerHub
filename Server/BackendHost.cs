@@ -1,7 +1,7 @@
-using System.Diagnostics;
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -55,6 +55,11 @@ internal sealed class BackendHost : IAsyncDisposable
     private int _restoreAttempts;
     const int RestoreMaxAttempts = 2;
 
+    // Per-run key for the native window only. Without it the dashboard is not
+    // reachable from an ordinary browser, even on loopback.
+    private const string UiCookie = "sh_ui";
+    private string _uiKey = "";
+
     public string Url { get; private set; } = "";
     public int Port { get; private set; }
     public event Action? QuitRequested;
@@ -67,7 +72,8 @@ internal sealed class BackendHost : IAsyncDisposable
 
         _cfg = AppConfig.Load();
         Port = ResolvePort(args);
-        Url = "http://127.0.0.1:" + Port;
+        _uiKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        Url = "http://127.0.0.1:" + Port + "/?k=" + _uiKey;
 
         var hub = new ChatHub();
         var resolver = new YoutubeResolver(_cfg.Music);
@@ -105,7 +111,6 @@ internal sealed class BackendHost : IAsyncDisposable
             _twitch?.Stop(); _twitch?.Start();
             _tiktok?.Stop(); _tiktok?.Start();
             _stats?.Stop(); _stats?.Start();
-            ApplyNetworkConfig(ws);
             ws.PublishNotice("settings saved");
             ws.Broadcast(ws.BuildInit());
         };
@@ -123,20 +128,21 @@ internal sealed class BackendHost : IAsyncDisposable
             _mediaKeys = new MediaKeys(
                 TogglePause,
                 () => music.Skip(),
-                () => music.Prev());
+                () => music.Prev(),
+                () => SetPaused(false),
+                () => SetPaused(true));
         }
         catch (Exception ex)
         {
             Log.Warn("media keys: could not register: " + ex.Message);
         }
 
-        _app = BuildApp(_cfg.AllowNetwork ? "0.0.0.0" : "127.0.0.1", Port, ws, music);
+        _app = BuildApp(Port, ws, music);
         twitch.Start(); tiktok.Start(); stats.Start();
-        ApplyNetworkConfig(ws);
         await _app.StartAsync();
         updater.Start();
         RestoreLastPlayed(music, mpv);
-        Log.Info("backend listening on " + Url);
+        Log.Info("backend listening on http://127.0.0.1:" + Port);
     }
 
     public async Task StopAsync()
@@ -164,7 +170,7 @@ internal sealed class BackendHost : IAsyncDisposable
         var port = Math.Clamp(_cfg.Port, 1024, 65535);
         var arg = args.FirstOrDefault(a => a.StartsWith("--port=", StringComparison.OrdinalIgnoreCase));
         if (arg != null && int.TryParse(arg.Split('=')[1], out var p)) port = Math.Clamp(p, 1024, 65535);
-        var bind = _cfg.AllowNetwork ? IPAddress.Any : IPAddress.Loopback;
+        var bind = IPAddress.Loopback;
         if (PortAvailable(port, bind)) { _cfg.Port = port; return port; }
         var fallback = FindFreePort(bind);
         Log.Warn($"port {port} unavailable, using {fallback}");
@@ -183,15 +189,38 @@ internal sealed class BackendHost : IAsyncDisposable
         using var l = new TcpListener(bind, 0); l.Start(); var port = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return port;
     }
 
-    private WebApplication BuildApp(string host, int port, WebSocketHub ws, MusicEngine music)
+    private WebApplication BuildApp(int port, WebSocketHub ws, MusicEngine music)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ContentRootPath = AppPaths.BaseDir,
             WebRootPath = Path.Combine(AppPaths.BaseDir, "wwwroot"),
         });
-        builder.WebHost.UseUrls("http://" + host + ":" + port);
+        builder.WebHost.UseUrls("http://127.0.0.1:" + port);
         var app = builder.Build();
+
+        // The dashboard belongs to the embedded window. A browser on this PC
+        // can still reach the OBS overlay and the local APIs, but typing the
+        // address in Chrome/Opera no longer opens StreamerHub.
+        app.Use(async (ctx, next) =>
+        {
+            var path = ctx.Request.Path.Value ?? "";
+            if (IsUnlockedPath(path)) { await next(); return; }
+
+            var key = ctx.Request.Query["k"].ToString();
+            if (key.Length == 0 && ctx.Request.Cookies.TryGetValue(UiCookie, out var cookieKey))
+                key = cookieKey ?? "";
+            if (!KeysMatch(key, _uiKey)) { ctx.Response.StatusCode = 404; return; }
+            if (!ctx.Request.Cookies.ContainsKey(UiCookie))
+                ctx.Response.Cookies.Append(UiCookie, _uiKey, new CookieOptions
+                {
+                    HttpOnly = true,
+                    SameSite = SameSiteMode.Lax,
+                    Path = "/",
+                });
+            await next();
+        });
+
         app.UseWebSockets();
         app.Map("/ws", ws.Handle);
         app.MapGet("/api/health", () => Results.Ok(new { ok = true, name = _cfg.AppName }));
@@ -222,6 +251,21 @@ internal sealed class BackendHost : IAsyncDisposable
             OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-store",
         });
         return app;
+    }
+
+    // OBS needs the overlay, the dashboard and overlay need /ws, and the
+    // updater needs /feed. Nothing else is open without the window key.
+    private static bool IsUnlockedPath(string path) =>
+        path.Equals("/ws", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/overlay.html", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/feed/", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/favicon.svg", StringComparison.OrdinalIgnoreCase);
+
+    private static bool KeysMatch(string given, string expected)
+    {
+        if (given.Length != expected.Length) return false;
+        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(expected));
     }
 
     private void WireMusic(ChatHub hub, MusicEngine music, TwitchStatsService stats, MpvPlayer mpv, MpvPlayer mpvB, WebSocketHub ws, YoutubeResolver resolver)
@@ -307,6 +351,17 @@ internal sealed class BackendHost : IAsyncDisposable
             if (active.CurrentId != null) { active.CurrentId = null; active.FadeOutAndStop(); }
             return;
         }
+        // Manual skip with repeat-one can target the same track id; force a real reload.
+        if (_fading == null && active.CurrentId == now.Result.Id && music.Position < 0.75 && active.Position > 1.5)
+        {
+            EndOverlap(); _afCorrectedFor = null;
+            active.StopAudio();
+            active.EnsureAudible();
+            _lastPos = 0; _lastPaused = false;
+            ws.Broadcast(new { type = "music-time", position = 0.0, playing = true });
+            PlayResolved(now.Result.Id);
+            return;
+        }
         if (_fading != null && now.Result.Id == _overlapId) return;
         if (_preloadReady && _preloadPlayer is { } inc && _fading == null && now.Result.Id == _preloadId && inc.Available && inc.InTrack)
         {
@@ -314,6 +369,7 @@ internal sealed class BackendHost : IAsyncDisposable
             _preloadPlayer = null; _preloadId = null; _preloadForId = null; _preloadReady = false;
             if (old != inc) { try { old.CurrentId = null; old.StopAudio(); old.FastPoll = false; } catch { } }
             _active = inc; _afCorrectedFor = now.Result.Id; inc.CurrentId = now.Result.Id;
+            inc.EnsureAudible();
             inc.SetLoop(_cfg.Music.LoopOne); inc.SetVolume(_cfg.Music.DefaultVolume); inc.SetPause(false);
             Log.Info("crossfade adopt preloaded: " + now.Result.Id);
             return;
@@ -322,8 +378,11 @@ internal sealed class BackendHost : IAsyncDisposable
         {
             var wasCrossfading = _fading != null;
             EndOverlap(); _afCorrectedFor = null;
-            if (!wasCrossfading && active.CurrentId != null) active.FadeOutAndStop();
+            if (!wasCrossfading && active.CurrentId != null) active.StopAudio();
             active.CurrentId = now.Result.Id;
+            active.EnsureAudible();
+            _lastPos = 0; _lastPaused = false;
+            ws.Broadcast(new { type = "music-time", position = 0.0, playing = true });
             PlayResolved(now.Result.Id);
         }
     }
@@ -333,14 +392,15 @@ internal sealed class BackendHost : IAsyncDisposable
     private static double FadeSecs(AppConfig cfg) => Math.Clamp(cfg.Music.CrossfadeSeconds <= 0 ? 4 : cfg.Music.CrossfadeSeconds, 0.5, 12);
     private static double EffFade(AppConfig cfg, double durationSecs) { var f = FadeSecs(cfg); return durationSecs > 0 ? Math.Min(f, durationSecs / 2) : f; }
 
-    private string? AfForTrack(Track? t, bool fadeIn, double durationOverride = double.NaN, double fadeInLen = double.NaN)
+    private string AfForTrack(Track? t, bool fadeIn, double durationOverride = double.NaN, double fadeInLen = double.NaN)
     {
-        if (!_cfg.Music.Crossfade) return null;
+        var baseAf = MpvPlayer.BuildAf(_cfg.Music.Equalizer, _cfg.Music.Loudness, 0, -1);
+        if (!_cfg.Music.Crossfade) return baseAf;
         var dur = !double.IsNaN(durationOverride) && durationOverride > 0 ? durationOverride : t?.Result.Duration ?? 0;
         var fade = EffFade(_cfg, dur);
         var inLen = !double.IsNaN(fadeInLen) && fadeInLen > 0 ? fadeInLen : fade;
         double start = dur > fade ? dur - fade : -1;
-        if (!fadeIn && start < 0) return null;
+        if (!fadeIn && start < 0) return baseAf;
         return MpvPlayer.BuildAf(_cfg.Music.Equalizer, _cfg.Music.Loudness, fadeIn ? inLen : 0, start);
     }
 
@@ -354,7 +414,7 @@ internal sealed class BackendHost : IAsyncDisposable
         if (_resolvingId == id) return;
         var active = _active; if (active == null) return;
         var track = _music?.NowPlaying;
-        var af = track != null && track.Result.Id == id ? AfForTrack(track, fadeIn: false) : null;
+        var af = track != null && track.Result.Id == id ? AfForTrack(track, fadeIn: false) : MpvPlayer.BuildAf(_cfg.Music.Equalizer, _cfg.Music.Loudness, 0, -1);
         _resolvingId = id;
         var resume = _resumeSeek > 0; var resumePos = _resumeSeek; var resumePlay = _resumePlaying;
         _resumeSeek = 0; _resumePlaying = true;
@@ -371,7 +431,10 @@ internal sealed class BackendHost : IAsyncDisposable
     {
         var active = _active; var id = active?.CurrentId;
         if (active == null || id == null || _resolvingId == id || active.CurrentId != id) return;
-        _resumeSeek = 0; _resumePlaying = true; active.RetryPlay(StreamUrl(id));
+        _resumeSeek = 0; _resumePlaying = true;
+        var track = _music?.NowPlaying;
+        var af = track != null && track.Result.Id == id ? AfForTrack(track, fadeIn: false) : MpvPlayer.BuildAf(_cfg.Music.Equalizer, _cfg.Music.Loudness, 0, -1);
+        active.RetryPlay(StreamUrl(id), af);
     }
 
     private string StreamUrl(string id) => "http://127.0.0.1:" + Port + "/api/stream/" + id;
@@ -409,7 +472,7 @@ internal sealed class BackendHost : IAsyncDisposable
         _afCorrectedFor = id;
         var meta = AfForTrack(now, false); var corrected = AfForTrack(now, false, measured);
         if (corrected == null || corrected == meta) return;
-        try { active.SetAf(corrected); } catch { }
+        try { active.SetAf(corrected ?? MpvPlayer.BuildAf(_cfg.Music.Equalizer, _cfg.Music.Loudness, 0, -1)); } catch { }
     }
 
     private void MaybeFadeOut(MusicEngine music)
@@ -481,7 +544,7 @@ internal sealed class BackendHost : IAsyncDisposable
             }
             if (_preloadId != nextId || _preloadPlayer != incoming) return;
             var af = AfForTrack(head, true, incoming.Duration > 0 ? incoming.Duration : head.Result.Duration, fade);
-            if (af != null) { try { incoming.SetAf(af); } catch { } }
+            if (!string.IsNullOrWhiteSpace(af)) { try { incoming.SetAf(af); } catch { } }
             _preloadReady = true;
         }
         catch { }
@@ -506,6 +569,7 @@ internal sealed class BackendHost : IAsyncDisposable
             if (next == null || next.Result.Id != _preloadId) { AbortPreload(); ReconcileAfterTrigger(music, m); return; }
             incoming.SetPause(false);
             _fading = m; _active = incoming; _overlapId = next.Result.Id; _afCorrectedFor = next.Result.Id;
+            incoming.EnsureAudible();
             incoming.SetLoop(_cfg.Music.LoopOne); incoming.SetVolume(_cfg.Music.DefaultVolume);
             _preloadId = null; _preloadPlayer = null; _preloadForId = null; _preloadReady = false;
             try { m.FastPoll = false; incoming.FastPoll = false; } catch { }
@@ -530,7 +594,7 @@ internal sealed class BackendHost : IAsyncDisposable
         var old = _active; var incoming = old == _mpv ? _mpvB : _mpv; var newId = next.Result.Id;
         if (old == null || incoming == null || !incoming.Available) { if (old != null) { old.CurrentId = newId; PlayResolved(newId); } return; }
         _fading = old; _active = incoming; _overlapId = newId;
-        incoming.CurrentId = newId; incoming.SetLoop(_cfg.Music.LoopOne); incoming.SetVolume(_cfg.Music.DefaultVolume);
+        incoming.CurrentId = newId; incoming.SetLoop(_cfg.Music.LoopOne); incoming.SetVolume(_cfg.Music.DefaultVolume); incoming.EnsureAudible();
         incoming.Play(StreamUrl(newId), AfForTrack(next, true));
     }
 
@@ -549,9 +613,8 @@ internal sealed class BackendHost : IAsyncDisposable
             StartRestored(music, last, pos);
             return;
         }
-        // Resolve through yt-dlp before handing mpv the stream. On a cold start
-        // the fast-path URL often 403s; the fallback is slow enough that mpv
-        // gives up and the app moves on to a radio song before the resume lands.
+        // Resolve before handing mpv the stream so restore doesn't hit a cold
+        // resolve on the critical path.
         _ = RestoreResolvedAsync(music, last, pos);
     }
 
@@ -613,22 +676,29 @@ internal sealed class BackendHost : IAsyncDisposable
         _cfg.Music.LastPlayed = new LastPlayedState { Id = np.Result.Id, Title = np.Result.Title, Channel = np.Result.Channel, Duration = np.Result.Duration, Position = Math.Max(0, m.Position), Playing = !m.Paused };
     }
 
+    private void SetPaused(bool paused)
+    {
+        var active = _active;
+        if (active == null || active.CurrentId == null) return;
+        try
+        {
+            active.SetPause(paused);
+            _fading?.SetPause(paused);
+            _lastPaused = paused;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("media keys: pause failed: " + ex.Message);
+        }
+    }
+
     private void TogglePause()
     {
         var active = _active;
         if (active == null || active.CurrentId == null) return;
         // _lastPaused mirrors what mpv last reported, so it stays the source
-        // of truth for both the dashboard and the media key.
-        var paused = !_lastPaused;
-        try
-        {
-            active.SetPause(paused);
-            _fading?.SetPause(paused);
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("media keys: pause toggle failed: " + ex.Message);
-        }
+        // of truth for both the dashboard and the media keys.
+        SetPaused(!_lastPaused);
     }
 
     private void ShutdownServices()
@@ -644,95 +714,4 @@ internal sealed class BackendHost : IAsyncDisposable
         try { _updater?.Dispose(); } catch { }
     }
 
-    private void ApplyNetworkConfig(WebSocketHub ws)
-    {
-        ws.LanIps = _cfg.AllowNetwork ? LanIps().ToList() : new List<string>();
-        if (_cfg.AllowNetwork) EnsureFirewall(Port); else RemoveFirewall();
-    }
-
-    private static IEnumerable<string> LanIps()
-    {
-        var ips = new List<string>();
-        try
-        {
-            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                if (ni.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
-                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
-                {
-                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ua.Address)) continue;
-                    var s = ua.Address.ToString();
-                    if (s.StartsWith("169.254.", StringComparison.Ordinal)) continue; // link-local, not phone-reachable
-                    if (!ips.Contains(s)) ips.Add(s);
-                }
-            }
-        }
-        catch { }
-        return ips
-            .OrderByDescending(IsLikelyLan)
-            .ThenBy(s => s, StringComparer.Ordinal);
-    }
-
-    private static bool IsLikelyLan(string ip)
-    {
-        if (ip.StartsWith("192.168.", StringComparison.Ordinal)) return true;
-        if (ip.StartsWith("10.", StringComparison.Ordinal)) return true;
-        if (ip.StartsWith("172.", StringComparison.Ordinal))
-        {
-            var parts = ip.Split('.');
-            if (parts.Length > 1 && int.TryParse(parts[1], out var b)) return b >= 16 && b <= 31;
-        }
-        return false;
-    }
-
-    private static void EnsureFirewall(int port)
-    {
-        try
-        {
-            var show = RunNetsh("advfirewall firewall show rule name=\"StreamerHub\"");
-            if (show.Contains("Rule Name:", StringComparison.OrdinalIgnoreCase))
-            {
-                if (show.Contains("LocalPort:", StringComparison.OrdinalIgnoreCase) && show.Contains(port.ToString(), StringComparison.OrdinalIgnoreCase))
-                    return;
-                RunNetsh("advfirewall firewall delete rule name=\"StreamerHub\"");
-            }
-            var add = RunNetsh($"advfirewall firewall add rule name=\"StreamerHub\" dir=in action=allow protocol=TCP localport={port} profile=private");
-            Log.Info(add.Contains("Ok.", StringComparison.OrdinalIgnoreCase)
-                ? $"firewall: opened TCP {port} (private networks)"
-                : "firewall: could not open port - run as admin once");
-        }
-        catch (Exception ex) { Log.Warn("firewall: " + ex.Message); }
-    }
-
-    private static void RemoveFirewall()
-    {
-        try
-        {
-            var show = RunNetsh("advfirewall firewall show rule name=\"StreamerHub\"");
-            if (!show.Contains("Rule Name:", StringComparison.OrdinalIgnoreCase)) return;
-            RunNetsh("advfirewall firewall delete rule name=\"StreamerHub\"");
-        }
-        catch { }
-    }
-
-    private static string RunNetsh(string args)
-    {
-        try
-        {
-            using var p = Process.Start(new ProcessStartInfo
-            {
-                FileName = "netsh",
-                Arguments = args,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            });
-            if (p == null) return "";
-            if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return ""; }
-            return p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-        }
-        catch { return ""; }
-    }
 }

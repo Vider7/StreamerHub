@@ -4,7 +4,6 @@ StreamerHub is a Windows desktop companion for streamers: Twitch + TikTok chat i
 
 v2 replaces the old tray and browser shell with a native WebView2 window. The backend, chat services, music engine, and React dashboard still run locally on your PC. Only the shell changed.
 
-![StreamerHub dashboard](docs/dashboard.png)
 
 ## Download
 
@@ -14,7 +13,7 @@ v2 replaces the old tray and browser shell with a native WebView2 window. The ba
 
 Windows 10/11 and the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) are required. Windows 11 includes the runtime. On Windows 10, install it if the app does not start.
 
-Music requests need `mpv` and `yt-dlp`. The release zip includes both in `tools/`, so a fresh install can play requests right away. To use different builds, put them in `tools/` or set `Music.MpvPath` / `Music.YtDlpPath` in `Config.json`.
+Music requests need `mpv`. The release zip includes it in `tools/`, so a fresh install can play requests right away. To use a different build, put it in `tools/` or set `Music.MpvPath` in `Config.json`. Song search/resolve uses YoutubeExplode (in-app), not yt-dlp.
 
 ## Upgrading from v1.21.1
 
@@ -37,8 +36,8 @@ Existing installs update through the built-in updater (`Settings → Updates`) o
 - `Assets/`: app icon plus synced copies of the public static files. `MainForm` reads `Assets/app.ico`.
 - `references/`: design source files used while building the dashboard.
 - `docs/`: screenshots used in this README.
-- `THIRD-PARTY-NOTICES.md`, `licenses/`: notices for the bundled `mpv` and `yt-dlp` builds.
-- `tools/`: local `mpv` and `yt-dlp` binaries; not committed, copied into release builds.
+- `THIRD-PARTY-NOTICES.md`, `licenses/`: notices for bundled third-party builds (e.g. mpv).
+- `tools/`: local `mpv` binaries; not committed, copied into release builds.
 - `Config.json`: settings template; publish-only so a developer's debug config is not overwritten.
 - `version.txt` / `version.json`: current version and the update manifest served from `main`.
 
@@ -46,8 +45,8 @@ Existing installs update through the built-in updater (`Settings → Updates`) o
 
 - Windows 10/11.
 - WebView2 Runtime (Evergreen). The app bundles .NET and its NuGet dependencies, but the browser runtime is a separate Windows component.
-- Music helpers `mpv` and `yt-dlp` ship in `tools/` with the release; they are optional only when building with `release.ps1 -NoTools`.
-- To build from source, put `mpv` and `yt-dlp` in `tools\` (copy them from a release zip). The app runs without them, but requests stay off.
+- `mpv` ships in `tools/` with the release; it is optional only when building with `release.ps1 -NoTools`.
+- To build from source, put `mpv` in `tools\` (copy it from a release zip). The app runs without it, but requests stay off.
 - To build from source: .NET 9 SDK and Node.js 20+.
 
 ## Run from source
@@ -61,7 +60,7 @@ dotnet build WebView2DarkWindow.csproj
 .\bin\Debug\net9.0-windows\StreamerHub.exe
 ```
 
-The window opens the dashboard at `http://127.0.0.1:<port>`; the default port is `51324`. Override it with `--port=51400`. If the port is busy, the app picks a free one and saves it to `Config.json`.
+The window opens the dashboard at `http://127.0.0.1:<port>/?k=<per-run key>`; the default port is `51324`. Override it with `--port=51400`. If the port is busy, the app picks a free one and saves it to `Config.json`. The key is generated at startup and is not a setting.
 
 ## Build and publish
 
@@ -74,7 +73,7 @@ dotnet publish WebView2DarkWindow.csproj -c Release -o dist
 - `StreamerHub.exe`: self-contained, single-file, `win-x64`.
 - `wwwroot/`: dashboard, overlay, icons. Must stay next to the exe.
 - `Assets/`, `Config.json`, `version.txt`.
-- `tools/`: bundled `mpv` and `yt-dlp` (required for music).
+- `tools/`: bundled `mpv` (required for music).
 
 `build.bat` does the web build and publish in one step.
 
@@ -86,7 +85,7 @@ dotnet publish WebView2DarkWindow.csproj -c Release -o dist
 .\release.ps1 -Version 2.0.1
 ```
 
-It publishes to `release\stage`, writes `release\StreamerHub-win-x64.zip` + `release\version.json` (also mirrored to the repo root), and copies both into `dist\feed`. The zip includes `tools\mpv` and `tools\yt-dlp` by default; pass `-NoTools` for an app-only build. Asset URLs default to:
+It publishes to `release\stage`, writes `release\StreamerHub-win-x64.zip` + `release\version.json` (also mirrored to the repo root), and copies both into `dist\feed`. The zip includes `tools\mpv` by default; pass `-NoTools` for an app-only build. Asset URLs default to:
 
 ```
 https://github.com/Vider7/StreamerHub/releases/download/v<version>
@@ -112,15 +111,14 @@ Running from source rewrites the tracked `Config.json`. Keep your channel names 
 | Setting | Meaning |
 |---|---|
 | `Port` | Local dashboard/backend port. `--port=` wins for that run. |
-| `AllowNetwork` | Bind to `0.0.0.0` and add a Windows Firewall rule for private networks (needs admin once). Off by default. |
 | `Theme` / `ThemeColor` | Shared dashboard theme. Default is `amber` (`#ff9f1c`); `custom` uses `ThemeColor`. |
 | `CbMode` | Colorblind mode shared with the overlay. |
 | `Twitch.*` | Channel, OAuth client id/secret, viewer polling interval. |
 | `TikTok.*` | Username, custom signing server, API key. |
-| `Music.*` | Request command, mpv/yt-dlp paths, queue limits, EQ, loudness, crossfade. |
+| `Music.*` | Request command, mpv path, queue limits, EQ, loudness, crossfade. |
 | `Updater` | Feed URL, enable flag, check interval. Ships enabled against `main/version.json`. |
 
-`AutoOpenBrowser` and `BrowserOpened` are leftovers from v1 and unused.
+The dashboard only opens inside the app. Typing `127.0.0.1:<port>` in a browser no longer shows StreamerHub, and there is no phone/LAN connect. The OBS overlay stays at `http://127.0.0.1:<port>/overlay.html`.
 
 ## Development notes
 
@@ -134,7 +132,7 @@ Common tasks:
 
 ## Known gaps
 
-- Bundled `mpv` and `yt-dlp` come from `tools/` in the build folder. Update them by replacing those files before running `release.ps1`; they are not downloaded automatically.
+- Bundled `mpv` comes from `tools/` in the build folder. Update it by replacing those files before running `release.ps1`; it is not downloaded automatically.
 - WebView2 Runtime is not bootstrapped by an installer (there is no installer yet).
 - The server does not echo the WebSocket close frame; clients may log a close-handshake warning after an intentional disconnect.
 

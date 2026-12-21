@@ -296,15 +296,15 @@ public sealed class MpvPlayer : IDisposable
 
     void ApplyAfNow()
     {
-        if (string.IsNullOrEmpty(_af)) return;
         try
         {
-            Command("set_property", "af", _af);
-            Command("set_property", "volume", (double)_volume);
+            Command("set_property", "af", _af ?? "");
+            Command("set_property", "volume", (double)Math.Max(0, _volume));
         }
         catch (Exception ex)
         {
             Log.Warn("af apply failed: " + ex.Message);
+            try { Command("set_property", "af", ""); _af = ""; } catch { }
         }
     }
 
@@ -333,7 +333,7 @@ public sealed class MpvPlayer : IDisposable
         _wake.Set();
     }
 
-    public void SetAf(string af)
+    public void SetAf(string? af)
     {
         _pendingAf = af ?? "";
         _wake.Set();
@@ -341,7 +341,7 @@ public sealed class MpvPlayer : IDisposable
 
     public void Play(string? streamUrl, string? afForTrack = null) => PlayCore(streamUrl, true, true, afForTrack);
 
-    public void RetryPlay(string? streamUrl) => PlayCore(streamUrl, false, true);
+    public void RetryPlay(string? streamUrl, string? afForTrack = null) => PlayCore(streamUrl, false, true, afForTrack);
 
     // Crossfade preload: load into the idle player paused so the file is
     // decoded, its real duration is known, and the filter chain is built
@@ -354,18 +354,24 @@ public sealed class MpvPlayer : IDisposable
         _lastUrl = string.IsNullOrEmpty(streamUrl) ? null : streamUrl;
         _lastResume = null;
         _startPlaying = startPlaying;
-        if (!string.IsNullOrEmpty(afForTrack)) _pendingTrackAf = afForTrack;
+        if (afForTrack != null) _pendingTrackAf = afForTrack;
         if (resetGuard)
         {
             _fastFailTries = 0;
             _expectingStop = false;
         }
+        // A new load must never be blocked by an old fade-out/stop.
+        _pendingUrlHeld = null;
+        ClearFadeOut();
+        _pendingVolume = Math.Max(0, _volume);
         if (string.IsNullOrEmpty(streamUrl))
         {
+            _pendingUrl = null;
             _pendingStop = true;
         }
         else
         {
+            _pendingStop = false;
             _pendingUrl = streamUrl;
         }
         _wake.Set();
@@ -375,17 +381,22 @@ public sealed class MpvPlayer : IDisposable
     {
         if (!_available) return;
         _lastUrl = string.IsNullOrEmpty(streamUrl) ? null : streamUrl;
-        if (!string.IsNullOrEmpty(afForTrack)) _pendingTrackAf = afForTrack;
+        if (afForTrack != null) _pendingTrackAf = afForTrack;
         _lastResume = position.ToString("0.###", CultureInfo.InvariantCulture);
         _startPlaying = playing;
         _fastFailTries = 0;
         _expectingStop = false;
+        _pendingUrlHeld = null;
+        ClearFadeOut();
+        _pendingVolume = Math.Max(0, _volume);
         if (string.IsNullOrEmpty(streamUrl))
         {
+            _pendingUrl = null;
             _pendingStop = true;
         }
         else
         {
+            _pendingStop = false;
             _pendingUrl = streamUrl;
         }
         _wake.Set();
@@ -396,9 +407,19 @@ public sealed class MpvPlayer : IDisposable
         if (!_available) return;
         // A hard stop overrides a fade: drop any held load so a stale URL
         // cannot reappear on a later track.
+        _pendingUrl = null;
         _pendingUrlHeld = null;
         ClearFadeOut();
+        _pendingVolume = Math.Max(0, _volume); // restore if a fade-out ramped mpv to 0
         _pendingStop = true;
+        _wake.Set();
+    }
+
+    public void EnsureAudible()
+    {
+        if (!_available) return;
+        ClearFadeOut();
+        _pendingVolume = Math.Max(0, _volume);
         _wake.Set();
     }
 
@@ -411,30 +432,30 @@ public sealed class MpvPlayer : IDisposable
         if (secs <= 0) { StopAudio(); return; }
         var target = Math.Max(0, _volume);
         if (target <= 0) { StopAudio(); return; } // already muted, nothing to ramp
-        _fadeOutUntil = DateTime.UtcNow.AddMilliseconds((int)(secs * 1000));
         _fadeOutFrom = target;
         _fadeOutSecs = secs;
+        Interlocked.Exchange(ref _fadeOutUntilTicks, DateTime.UtcNow.AddMilliseconds((int)(secs * 1000)).Ticks);
         _wake.Set();
     }
 
-    DateTime _fadeOutUntil = DateTime.MinValue;
+    long _fadeOutUntilTicks = DateTime.MinValue.Ticks;
     double _fadeOutFrom;
     double _fadeOutSecs;
 
     // Called from the poll loop while a fade-out is in flight.
     double? FadeOutStep()
     {
-        if (DateTime.UtcNow >= _fadeOutUntil) return null;
-        var left = (_fadeOutUntil - DateTime.UtcNow).TotalSeconds;
+        var until = new DateTime(Interlocked.Read(ref _fadeOutUntilTicks), DateTimeKind.Utc);
+        var now = DateTime.UtcNow;
+        if (now >= until) return null;
+        var left = (until - now).TotalSeconds;
         var f = _fadeOutSecs > 0 ? Math.Max(0, Math.Min(1, left / _fadeOutSecs)) : 0;
         return _fadeOutFrom * f;
     }
 
-    bool FadeOutDone => DateTime.UtcNow >= _fadeOutUntil;
-
     void ClearFadeOut()
     {
-        _fadeOutUntil = DateTime.MinValue;
+        Interlocked.Exchange(ref _fadeOutUntilTicks, DateTime.MinValue.Ticks);
     }
 
     static readonly TimeSpan FastFailWindow = TimeSpan.FromSeconds(15);
@@ -456,7 +477,6 @@ public sealed class MpvPlayer : IDisposable
     {
         _expectingStop = true;
         _inTrack = false;
-        _pendingUrl = null;
         _pendingSeekAfterLoad = null;
         _pendingResumeSeek = null;
         _pendingSeekTo = null;
@@ -622,10 +642,15 @@ public sealed class MpvPlayer : IDisposable
                     if (next != _af)
                     {
                         _af = next;
-                        if (!string.IsNullOrEmpty(_af))
+                        try
                         {
                             Command("set_property", "af", _af);
-                            Command("set_property", "volume", (double)_volume);
+                            Command("set_property", "volume", (double)Math.Max(0, _volume));
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Warn("af apply failed: " + ex.Message);
+                            try { Command("set_property", "af", ""); _af = ""; } catch { }
                         }
                     }
                 }
@@ -674,29 +699,43 @@ public sealed class MpvPlayer : IDisposable
                     _pendingStop = false;
                     EnqueueStop();
                 }
-                // Fade-out in flight: ramp the volume down and hold both the
-                // stop and the next load until it finishes, so a skip fades
-                // out before the following song starts instead of cutting.
-                if (_fadeOutUntil > DateTime.MinValue)
+                // Fade-out in flight: ramp volume down and hold stop/load until done.
+                // IMPORTANT: a new Play() can clear fade + set _pendingUrl from another thread.
+                // If we swallow that URL here we can strand it (silent old track, timeline moving).
+                var fadeUntil = new DateTime(Interlocked.Read(ref _fadeOutUntilTicks), DateTimeKind.Utc);
+                if (fadeUntil > DateTime.MinValue)
                 {
-                    var step = FadeOutStep();
-                    if (step is double fadeVol)
+                    // New load arrived while fading: cancel fade immediately and let normal load path run.
+                    if (_pendingUrl != null)
                     {
-                        try { Command("set_property", "volume", fadeVol); }
-                        catch { }
-                        // Keep waiting: swallow this tick's stop/load.
-                        _pendingStop = false;
-                        if (_pendingUrl != null) { _pendingUrlHeld = _pendingUrl; _pendingUrl = null; }
-                        continue;
+                        ClearFadeOut();
+                        try { Command("set_property", "volume", (double)Math.Max(0, _volume)); } catch { }
                     }
-                    ClearFadeOut();
-                    try { Command("set_property", "volume", (double)_volume); }
-                    catch { }
-                    if (_pendingUrlHeld != null)
+                    else
                     {
-                        _pendingUrl = _pendingUrlHeld;
-                        _pendingUrlHeld = null;
+                        var step = FadeOutStep();
+                        if (step is double fadeVol)
+                        {
+                            try { Command("set_property", "volume", fadeVol); }
+                            catch { }
+                            // Keep waiting; don't swallow a URL that may appear concurrently.
+                            _pendingStop = false;
+                            continue;
+                        }
+                        ClearFadeOut();
+                        try { Command("set_property", "volume", (double)Math.Max(0, _volume)); } catch { }
+                        if (_pendingUrlHeld != null)
+                        {
+                            _pendingUrl = _pendingUrlHeld;
+                            _pendingUrlHeld = null;
+                        }
                     }
+                }
+                // If a fade was cancelled/expired but a URL was held earlier, restore it.
+                if (_pendingUrl == null && _pendingUrlHeld != null && new DateTime(Interlocked.Read(ref _fadeOutUntilTicks), DateTimeKind.Utc) <= DateTime.MinValue)
+                {
+                    _pendingUrl = _pendingUrlHeld;
+                    _pendingUrlHeld = null;
                 }
                 if (_pendingUrl is { } urlNow)
                 {
@@ -921,21 +960,21 @@ public sealed class MpvPlayer : IDisposable
         {
             if (string.IsNullOrEmpty(url)) return;
             // A load cancels any fade-out and puts the real volume back,
-            // otherwise the next track inherits the faded level.
-            if (_fadeOutUntil > DateTime.MinValue)
+            // otherwise the next track inherits the faded level (which can
+            // leave the player silent while the timeline keeps moving).
+            if (new DateTime(Interlocked.Read(ref _fadeOutUntilTicks), DateTimeKind.Utc) > DateTime.MinValue) ClearFadeOut();
+            try { Command("set_property", "mute", false); } catch { }
+            try { Command("set_property", "volume", (double)_volume); } catch { }
+            if (_pendingTrackAf != null)
             {
-                ClearFadeOut();
-                try { Command("set_property", "volume", (double)_volume); }
-                catch { }
-            }
-            if (_pendingTrackAf is { } taf)
-            {
+                var taf = _pendingTrackAf ?? "";
                 _pendingTrackAf = null;
-                if (taf != _af)
+                if (taf != _af) _af = taf;
+                try { Command("set_property", "af", _af); }
+                catch (Exception ex)
                 {
-                    _af = taf;
-                    try { Command("set_property", "af", taf); }
-                    catch (Exception ex) { Log.Warn("af apply failed: " + ex.Message); }
+                    Log.Warn("af apply failed: " + ex.Message);
+                    try { Command("set_property", "af", ""); _af = ""; } catch { }
                 }
             }
             // Hand the resume position to mpv at load time. Seeking afterwards never
@@ -976,12 +1015,11 @@ public sealed class MpvPlayer : IDisposable
             Duration = 0;
             Position = resuming ? startSecs : 0;
             Paused = !_startPlaying;
-            // Only touch pause when not resuming: sending it straight after a
-            // "start=" loadfile races the seek and lands back at 0. The
-            // resumed load already starts unpaused.
+            // Force audible state on every load (guards against stale fade/mute/volume).
+            try { Command("set_property", "mute", false); } catch { }
+            try { Command("set_property", "volume", (double)Math.Max(0, _volume)); } catch { }
             if (!resuming) Command("set_property", "pause", !_startPlaying);
             HideMpvWindow();
-            // Let the poll publish the first real position to avoid a 0/jump/0 blip.
         }
         catch (Exception ex)
         {

@@ -44,8 +44,7 @@ public sealed class WebSocketHub
         return "#" + s.ToLowerInvariant();
     }
 
-    // Update/restart are destructive and must never be reachable from a LAN
-    // phone. Only accept them from this machine's loopback address.
+    // Update/restart are destructive. Only accept them from loopback.
     static bool IsLoopback(string remote) =>
         IPAddress.TryParse(remote, out var ip) && IPAddress.IsLoopback(ip);
 
@@ -72,8 +71,6 @@ public sealed class WebSocketHub
         if (note.Length > 0) Broadcast(new { type = "notice", text = wanted.Title + " - " + note });
         return track;
     }
-    public List<string> LanIps { get; set; } = new();
-
     public Func<MpvPlayer?>? ActivePlayer;
     public Action<bool>? PauseAll;
     // Set by Program: re-resolves the current song from scratch. Separate
@@ -267,15 +264,18 @@ public sealed class WebSocketHub
                 }
                 case "skip":
                     _music.Skip();
+                    PublishMusic();
                     break;
                 case "retry":
                     RetryCurrent?.Invoke();
                     break;
                 case "stop":
                     _music.Stop();
+                    PublishMusic();
                     break;
                 case "prev":
                     _music.Prev();
+                    PublishMusic();
                     break;
                 case "pause":
                 {
@@ -342,6 +342,7 @@ public sealed class WebSocketHub
                 }
                 case "like":
                     _music.ToggleLike(ToResult(doc.RootElement, 0));
+                    PublishMusic();
                     break;
                 case "block":
                     _music.Block(ToResult(doc.RootElement, 0));
@@ -474,7 +475,7 @@ public sealed class WebSocketHub
     }
 
     // One in-flight dashboard search per socket: typing supersedes the
-    // previous query, so cancel its yt-dlp run instead of stacking processes
+    // previous query, so cancel its run instead of stacking work
     // that fight prefetch for CPU. Only the latest query answers.
     readonly ConcurrentDictionary<WebSocket, CancellationTokenSource> _searchCts = new();
 
@@ -539,8 +540,6 @@ public sealed class WebSocketHub
             _cfg.Twitch.ClientSecret = (csec.GetString() ?? "").Trim();
         if (root.TryGetProperty("musicCommand", out var cmd) && cmd.ValueKind == JsonValueKind.String)
             _cfg.Music.Command = (cmd.GetString() ?? "!sr").Trim();
-        if (root.TryGetProperty("cookiesFile", out var cook) && cook.ValueKind == JsonValueKind.String)
-            _cfg.Music.YtDlpCookiesFile = (cook.GetString() ?? "").Trim();
         _cfg.Music.Command = ClampText(root, "musicCommand", _cfg.Music.Command, "!sr", 20);
         _cfg.Music.MaxTrackMinutes = ClampInt(root, "maxTrackMinutes", _cfg.Music.MaxTrackMinutes, 1, 60);
         _cfg.Music.MaxQueueLength = ClampInt(root, "maxQueueLength", _cfg.Music.MaxQueueLength, 1, 100);
@@ -566,8 +565,6 @@ public sealed class WebSocketHub
         if (root.TryGetProperty("audioDevice", out var ad) && ad.ValueKind == JsonValueKind.String)
             _cfg.Music.AudioDevice = ClampText(root, "audioDevice", _cfg.Music.AudioDevice, "", 200);
         _cfg.Music.CrossfadeSeconds = ClampDouble(root, "crossfadeSeconds", _cfg.Music.CrossfadeSeconds, 0.5, 12);
-        if (root.TryGetProperty("allowNetwork", out var an) && (an.ValueKind == JsonValueKind.True || an.ValueKind == JsonValueKind.False))
-            _cfg.AllowNetwork = an.GetBoolean();
         _cfg.Port = ClampInt(root, "port", _cfg.Port, 1024, 65535);
         if (root.TryGetProperty("requestsOpen", out var req) && (req.ValueKind == JsonValueKind.True || req.ValueKind == JsonValueKind.False))
             _cfg.Music.RequestsOpen = req.GetBoolean();
@@ -700,8 +697,6 @@ public sealed class WebSocketHub
             crossfadeSeconds = _cfg.Music.CrossfadeSeconds,
             audioDevice = _cfg.Music.AudioDevice,
             port = _cfg.Port,
-            allowNetwork = _cfg.AllowNetwork,
-            lanIps = LanIps,
             loopOne = _cfg.Music.LoopOne,
             defaultVolume = _cfg.Music.DefaultVolume,
             tiktokUser = _cfg.TikTok.Username,

@@ -14,12 +14,3 @@ work on a fresh install.
 - The build links FFmpeg `N-129488-g2c28a8c9a`, which is LGPL/GPL depending on
   its configuration. Source: https://github.com/FFmpeg/FFmpeg/tree/2c28a8c9a
 
-## yt-dlp
-
-- Project: https://github.com/yt-dlp/yt-dlp
-- License: Unlicense (public domain). Full text: `licenses/UNLICENSE.txt`.
-- Bundled build: `2026.11.23` (run `tools\yt-dlp.exe --version`).
-
-The bundled versions are whatever `tools/` contains when `release.ps1` runs.
-Replace the binaries to ship a newer build, and update the version strings
-above if they change.

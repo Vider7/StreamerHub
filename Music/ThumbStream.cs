@@ -30,26 +30,37 @@ public static class ThumbStream
     static async Task<byte[]?> FetchAsync(string id)
     {
         if (Cache.TryGetValue(id, out var cached)) return cached;
-        using var req = new HttpRequestMessage(HttpMethod.Get, "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg");
-        req.Headers.Add("User-Agent", UA);
-        req.Headers.TryAddWithoutValidation("Referer", "https://www.youtube.com/");
-        try
+        // hqdefault is 4:3 with baked-in letterbox bars, which looks wrong in a
+        // square player. Prefer 16:9 crops: maxres (1280x720) then mq (320x180).
+        var candidates = new[]
         {
-            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
-            if (!resp.IsSuccessStatusCode) return null;
-            var body = await resp.Content.ReadAsByteArrayAsync();
-            if (body.Length == 0) return null;
-            Cache[id] = body;
-            if (Cache.Count > 256)
+            "https://i.ytimg.com/vi/" + id + "/maxresdefault.jpg",
+            "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg",
+        };
+        foreach (var url in candidates)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.Add("User-Agent", UA);
+            req.Headers.TryAddWithoutValidation("Referer", "https://www.youtube.com/");
+            try
             {
-                foreach (var k in Cache.Keys.Take(64)) Cache.TryRemove(k, out _);
+                using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+                if (!resp.IsSuccessStatusCode) continue;
+                var body = await resp.Content.ReadAsByteArrayAsync();
+                if (body.Length == 0) continue;
+                Cache[id] = body;
+                if (Cache.Count > 256)
+                {
+                    foreach (var k in Cache.Keys.Take(64)) Cache.TryRemove(k, out _);
+                }
+                return body;
             }
-            return body;
+            catch
+            {
+                // try the next size
+            }
         }
-        catch
-        {
-            return null;
-        }
+        return null;
     }
 
     static bool ValidId(string id)

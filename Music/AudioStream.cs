@@ -17,7 +17,7 @@ public static class AudioStream
 
     public static async Task Handle(MusicEngine music, HttpContext ctx, string id)
     {
-        // The id arrives straight from the URL and is handed to yt-dlp and
+        // The id arrives straight from the URL and is handed to the resolver and
         // used as a cache key. Reject anything that is not a plain video id
         // so a crafted path cannot make the server do arbitrary work.
         if (!ValidId(id))
@@ -41,9 +41,35 @@ public static class AudioStream
         // "bytes=0-" open-from-start takes the growing file too.
         var fromStart = string.IsNullOrEmpty(rangeHeader)
             || rangeHeader.Trim().Equals("bytes=0-", StringComparison.OrdinalIgnoreCase);
+        if (fromStart && !growing)
+        {
+            // Prefetch may have just been kicked off (manual play/skip). Wait
+            // briefly for it to create the growing local file so we can serve
+            // from disk instead of opening a second cold upstream stream.
+            // Only wait when prefetch is actually in flight; otherwise fall
+            // through to direct resolve/proxy immediately (no added latency).
+            if (AudioCache.IsPrefetching(id))
+            {
+                var waitUntil = DateTime.UtcNow + TimeSpan.FromSeconds(8);
+                while (DateTime.UtcNow < waitUntil)
+                {
+                    if (AudioCache.TryGet(id, out cachedPath, out cachedType))
+                    {
+                        await ServeFileAsync(ctx, cachedPath, cachedType);
+                        return;
+                    }
+                    if (AudioCache.TryGetActive(id, out partialPath, out partialType)) { growing = true; break; }
+                    if (!AudioCache.IsPrefetching(id)) break;
+                    await Task.Delay(120);
+                }
+            }
+        }
         if (fromStart && growing)
         {
-            var gotBytes = await WaitForBytesAsync(partialPath, 256 * 1024, TimeSpan.FromSeconds(6));
+            // Give the precache a moment to accumulate enough bytes for a clean
+            // start; then serve the growing file so playback begins before the
+            // full download completes.
+            var gotBytes = await WaitForBytesAsync(partialPath, 256 * 1024, TimeSpan.FromSeconds(8));
             if (AudioCache.TryGet(id, out cachedPath, out cachedType))
             {
                 await ServeFileAsync(ctx, cachedPath, cachedType);
@@ -78,45 +104,26 @@ public static class AudioStream
         if (string.IsNullOrEmpty(range)) range = "bytes=0-";
         var source = YoutubeResolver.SourceFor(id);
 
-        // Try the URL we have. A fast-path URL that resolves but will not
-        // serve is the known failure mode, so re-resolve through yt-dlp once
-        // inside this same request rather than handing mpv another error.
         var resp = await TryOpenAsync(music, id, url, source, range);
-        if (resp == null) return;
-
-        if (!resp.IsSuccessStatusCode) { }
-
+        if (resp == null)
+        {
+            Cache.TryRemove(id, out _);
+            ctx.Response.StatusCode = 502;
+            await ctx.Response.WriteAsJsonAsync(new { error = "could not open upstream for " + id });
+            return;
+        }
         if (!resp.IsSuccessStatusCode)
         {
             var status = (int)resp.StatusCode;
-            var retryUrl = await RetryViaYtDlpAsync(music, id, url, source, "upstream " + status, range);
-            if (retryUrl == null)
+            Log.Warn("stream " + id + ": upstream " + status + " (range='" + range + "', source=" + source + ")");
+            if (status == 403 || status == 410)
             {
-                resp.Dispose();
                 Cache.TryRemove(id, out _);
-                ctx.Response.StatusCode = status;
-                return;
+                YoutubeResolver.ForgetResolvedUrl(id);
             }
             resp.Dispose();
-            url = retryUrl;
-            var second = await OpenQuietAsync(url, range, id);
-            if (second == null)
-            {
-                Cache.TryRemove(id, out _);
-                ctx.Response.StatusCode = 502;
-                await ctx.Response.WriteAsJsonAsync(new { error = "could not open upstream for " + id });
-                return;
-            }
-            resp = second;
-            _ = resp;
-            if (!resp.IsSuccessStatusCode)
-            {
-                var bad = (int)resp.StatusCode;
-                resp.Dispose();
-                Cache.TryRemove(id, out _);
-                ctx.Response.StatusCode = bad;
-                return;
-            }
+            ctx.Response.StatusCode = status;
+            return;
         }
 
         using (resp)
@@ -141,7 +148,7 @@ public static class AudioStream
             // Was the bytes dying upstream or here? Log it instead of the bare
             // rethrow this used to swallow.
             // Keep the cached URL: an aborted copy is usually mpv seeking or
-            // closing the stream, and dropping it turned one yt-dlp resolve
+            // closing the stream, and dropping it turned one resolve
             // into a fresh multi-second resolve on the very next range request.
             Log.Warn("stream " + id + ": body copy failed after "
                 + (resp.Content.Headers.ContentLength?.ToString() ?? "?") + " declared bytes, source="
@@ -167,7 +174,7 @@ public static class AudioStream
     }
 
     // Open, and if the transport itself throws on a fast-path URL, re-resolve
-    // through yt-dlp once before giving up. Returns null after writing the
+    // after a transport failure. Returns null after writing the
     // error response, since there is nothing left to serve.
     static async Task<HttpResponseMessage?> TryOpenAsync(MusicEngine music, string id, string url, string source, string range)
     {
@@ -179,67 +186,12 @@ public static class AudioStream
         {
             Log.Warn("stream " + id + ": upstream request threw for range='" + range + "' source=" + source
                 + ": " + ex.GetType().Name + ": " + ex.Message);
-            var fresh = await RetryViaYtDlpAsync(music, id, url, source, "threw " + ex.GetType().Name, range);
-            if (fresh == null) return null;
-            return await OpenQuietAsync(fresh, range, id);
-        }
-    }
-
-    static async Task<HttpResponseMessage?> OpenQuietAsync(string url, string range, string id)
-    {
-        try
-        {
-            return await OpenUpstreamAsync(url, range, id);
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("stream " + id + ": retry open threw: " + ex.GetType().Name + ": " + ex.Message);
+            Cache.TryRemove(id, out _);
+            YoutubeResolver.ForgetResolvedUrl(id);
+            YoutubeResolver.NoteFastPathFailure(id, ex.GetType().Name);
             return null;
         }
     }
-
-    // Decide whether a dead URL is worth one fresh resolve. Both sources get
-    // this: a yt-dlp URL can 403 too (seen in the log on an expired link),
-    // and a fresh resolve recovered it. Only fast-path failures count toward
-    // the breaker, since that is the one we can turn off.
-    // `why` is either "upstream <code>" or "threw <Type>"; throws are always
-    // worth one retry, codes only when the URL is genuinely dead (403/410).
-    // Returns the fresh URL, or null when there is no better one to try.
-    static async Task<string?> RetryViaYtDlpAsync(MusicEngine music, string id, string url, string source, string why, string range)
-    {
-        var isFast = source.StartsWith("fast", StringComparison.OrdinalIgnoreCase);
-        var threw = why.StartsWith("threw", StringComparison.OrdinalIgnoreCase);
-        // 403/410 mean the URL itself is dead. Anything else (5xx, a weird
-        // status) is more likely upstream being unwell, where hammering a
-        // second resolve costs time and rarely helps.
-        var status = TryParseStatus(why);
-        if (!threw && (!status.HasValue || (status.Value != 403 && status.Value != 410))) return null;
-        Log.Warn("stream " + id + ": " + why + " on " + source + " url, re-resolving (range='" + range + "')");
-        if (isFast) YoutubeResolver.NoteFastPathFailure(id, why);
-        else Log.Warn("stream " + id + ": " + source + " url failed (" + why + "), retrying via yt-dlp");
-        Cache.TryRemove(id, out _);
-        var fresh = await ResolveAsync(music, id, viaYtDlp: true);
-        if (fresh == null)
-        {
-            Log.Warn("stream " + id + ": yt-dlp re-resolve returned nothing");
-            return null;
-        }
-        Cache[id] = (fresh, DateTime.UtcNow);
-        // Same URL back: yt-dlp agrees the URL is fine, so the URL is not the
-        // problem. Returning it would just replay the same dead response.
-        if (fresh == url) return null;
-        return fresh;
-    }
-
-    // "upstream 403" -> 403. Null when the reason is not a plain status.
-    static int? TryParseStatus(string why)
-    {
-        var t = why.Trim();
-        if (!t.StartsWith("upstream ", StringComparison.OrdinalIgnoreCase)) return null;
-        t = t.Substring("upstream ".Length).Trim();
-        return int.TryParse(t, out var n) ? n : null;
-    }
-
     public static bool IsCached(string id) => Cache.ContainsKey(id);
 
     // Drop a cached stream URL so the next resolve goes back out for a fresh
@@ -393,22 +345,21 @@ public static class AudioStream
         catch { }
     }
 
-    // Startup restore goes through yt-dlp up front: a cold fast-path URL is the
-    // known 403 case, and that fallback takes long enough that mpv can give up
-    // on the restored song before the re-resolve finishes.
     public static async Task PrewarmForcedAsync(MusicEngine music, string id)
     {
-        try { await ResolveAsync(music, id, viaYtDlp: true); }
+        try { await ResolveAsync(music, id, force: true); }
         catch { }
     }
 
-    // Resolve for playback. `viaYtDlp` both skips the URL cache and refuses
-    // the fast path: the retry path uses it, because the cached URL already
-    // failed once and a fresh fast-path resolve would just repeat the 403.
-    static async Task<string?> ResolveAsync(MusicEngine music, string id, bool viaYtDlp = false)
+    static async Task<string?> ResolveAsync(MusicEngine music, string id, bool force = false)
     {
-        if (!viaYtDlp && Cache.TryGetValue(id, out var e) && DateTime.UtcNow - e.At < TimeSpan.FromMinutes(30)) return e.Url;
-        var url = viaYtDlp ? await music.ResolveAudioUrlViaYtDlpAsync(id) : await music.ResolveAudioUrlAsync(id);
+        if (!force && Cache.TryGetValue(id, out var e) && DateTime.UtcNow - e.At < TimeSpan.FromMinutes(30)) return e.Url;
+        if (force)
+        {
+            Cache.TryRemove(id, out _);
+            YoutubeResolver.ForgetResolvedUrl(id);
+        }
+        var url = await music.ResolveAudioUrlAsync(id);
         if (url == null) return null;
         Cache[id] = (url, DateTime.UtcNow);
         foreach (var k in Cache.Keys)
