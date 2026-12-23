@@ -20,6 +20,9 @@
                      "default":  [
 
                                  ],
+                     "2.0.3":  [
+                                   "Radio avoids repeating the same artist/channel back-to-back when other related tracks are available."
+                               ],
                      "2.0.2":  [
                                    "Faster starts for uncached play/skip by prefetching the current track and serving the growing local cache.",
                                    "YouTube resolve/search is YoutubeExplode-only (yt-dlp removed) and updated to YoutubeExplode 6.6.4.",

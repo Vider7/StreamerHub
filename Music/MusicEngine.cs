@@ -1027,18 +1027,34 @@ void BeginOrNext()
             anchorTitle.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length >= 3),
             StringComparer.OrdinalIgnoreCase);
 
+        static bool SameChannel(string? a, string b) =>
+            b.Length > 0 && string.Equals((a ?? "").Trim(), b, StringComparison.OrdinalIgnoreCase);
+
+        var sameChannelStreak = 0;
+        if (anchorChannel.Length > 0)
+        {
+            if (NowPlaying != null && SameChannel(NowPlaying.Result.Channel, anchorChannel)) sameChannelStreak++;
+            for (var i = _history.Count - 1; i >= 0 && sameChannelStreak < 8; i--)
+            {
+                if (SameChannel(_history[i].Result.Channel, anchorChannel)) sameChannelStreak++;
+                else break;
+            }
+        }
+
         // YouTube's related mix is ordered by closeness. Keep that as the
         // baseline, but boost title/artist matches so a mix can't drift into
         // an unrelated popular artist after a few tracks.
         int Score((TrackResult R, int Rank) e)
         {
             var score = 40 - e.Rank;
-            if (anchorChannel.Length > 0 && string.Equals((e.R.Channel ?? "").Trim(), anchorChannel, StringComparison.OrdinalIgnoreCase))
-                score += 25;
+            var sameChannel = SameChannel(e.R.Channel, anchorChannel);
+            if (sameChannel) score += 25;
             if (anchorWords.Count > 0)
                 score += NormalizeTitle(e.R.Title).Split(' ', StringSplitOptions.RemoveEmptyEntries)
                     .Count(w => w.Length >= 3 && anchorWords.Contains(w)) * 12;
             if (recentChannels.Contains((e.R.Channel ?? "").Trim())) score -= 8;
+            // After one same-artist radio pick, strongly prefer variety.
+            if (sameChannel && sameChannelStreak >= 1) score -= 35 * sameChannelStreak;
             return score;
         }
 
@@ -1059,13 +1075,19 @@ void BeginOrNext()
         // prefer same-channel or title-word overlap instead of random genre jumps.
         var close = eligible.Where(e =>
         {
-            var sameChannel = anchorChannel.Length > 0 && string.Equals((e.R.Channel ?? "").Trim(), anchorChannel, StringComparison.OrdinalIgnoreCase);
+            var sameChannel = SameChannel(e.R.Channel, anchorChannel);
             if (sameChannel) return true;
             if (anchorWords.Count == 0) return false;
             var words = NormalizeTitle(e.R.Title).Split(' ', StringSplitOptions.RemoveEmptyEntries);
             return words.Any(w => w.Length >= 3 && anchorWords.Contains(w));
         }).ToList();
         var basePool = close.Count > 0 ? close : eligible;
+        // Don't let radio lock onto one artist/channel for long runs.
+        if (sameChannelStreak >= 1)
+        {
+            var varied = basePool.Where(e => !SameChannel(e.R.Channel, anchorChannel)).ToList();
+            if (varied.Count > 0) basePool = varied;
+        }
         var ranked = basePool
             .OrderByDescending(Score)
             .ThenBy(e => recentChannels.Contains((e.R.Channel ?? "").Trim()) ? 1 : 0)
