@@ -1021,43 +1021,6 @@ void BeginOrNext()
                 ? NowPlaying
                 : _history.LastOrDefault(h => h.Result.Id == anchor);
         }
-        var anchorTitle = NormalizeTitle(anchorTrack?.Result.Title);
-        var anchorChannel = (anchorTrack?.Result.Channel ?? "").Trim();
-        var anchorWords = new HashSet<string>(
-            anchorTitle.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length >= 3),
-            StringComparer.OrdinalIgnoreCase);
-
-        static bool SameChannel(string? a, string b) =>
-            b.Length > 0 && string.Equals((a ?? "").Trim(), b, StringComparison.OrdinalIgnoreCase);
-
-        var sameChannelStreak = 0;
-        if (anchorChannel.Length > 0)
-        {
-            if (NowPlaying != null && SameChannel(NowPlaying.Result.Channel, anchorChannel)) sameChannelStreak++;
-            for (var i = _history.Count - 1; i >= 0 && sameChannelStreak < 8; i--)
-            {
-                if (SameChannel(_history[i].Result.Channel, anchorChannel)) sameChannelStreak++;
-                else break;
-            }
-        }
-
-        // YouTube's related mix is ordered by closeness. Keep that as the
-        // baseline, but boost title/artist matches so a mix can't drift into
-        // an unrelated popular artist after a few tracks.
-        int Score((TrackResult R, int Rank) e)
-        {
-            var score = 40 - e.Rank;
-            var sameChannel = SameChannel(e.R.Channel, anchorChannel);
-            if (sameChannel) score += 25;
-            if (anchorWords.Count > 0)
-                score += NormalizeTitle(e.R.Title).Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                    .Count(w => w.Length >= 3 && anchorWords.Contains(w)) * 12;
-            if (recentChannels.Contains((e.R.Channel ?? "").Trim())) score -= 8;
-            // After one same-artist radio pick, strongly prefer variety.
-            if (sameChannel && sameChannelStreak >= 1) score -= 35 * sameChannelStreak;
-            return score;
-        }
-
         var eligible = new List<(TrackResult R, int Rank)>();
         var rank = 0;
         foreach (var r in found)
@@ -1071,38 +1034,19 @@ void BeginOrNext()
             eligible.Add((r, rank));
         }
         if (eligible.Count == 0) return null;
-        // Keep results close to the current track/artist. If the mix drifts,
-        // prefer same-channel or title-word overlap instead of random genre jumps.
-        var close = eligible.Where(e =>
-        {
-            var sameChannel = SameChannel(e.R.Channel, anchorChannel);
-            if (sameChannel) return true;
-            if (anchorWords.Count == 0) return false;
-            var words = NormalizeTitle(e.R.Title).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            return words.Any(w => w.Length >= 3 && anchorWords.Contains(w));
-        }).ToList();
-        var basePool = close.Count > 0 ? close : eligible;
-        // Don't let radio lock onto one artist/channel for long runs.
-        if (sameChannelStreak >= 1)
-        {
-            var varied = basePool.Where(e => !SameChannel(e.R.Channel, anchorChannel)).ToList();
-            if (varied.Count > 0) basePool = varied;
-        }
-        var ranked = basePool
-            .OrderByDescending(Score)
-            .ThenBy(e => recentChannels.Contains((e.R.Channel ?? "").Trim()) ? 1 : 0)
-            .ThenBy(e => e.Rank)
-            .ToList();
-        // Pick randomly from the top related slice so radio feels varied but stays on-genre.
-        var top = ranked.Take(Math.Min(12, ranked.Count)).ToList();
-        var winner = top[Random.Shared.Next(top.Count)].R;
+
+        // Wander through the related mix instead of locking onto one artist.
+        // Avoid only the most recent channels; pick randomly from the rest.
+        var fresh = eligible.Where(e => !recentChannels.Contains((e.R.Channel ?? "").Trim())).ToList();
+        var basePool = fresh.Count > 0 ? fresh : eligible;
+        var winner = basePool[Random.Shared.Next(basePool.Count)].R;
         // Stash the runners-up for THIS song. When a different song starts,
         // the pool is stale and a fresh mix is fetched instead.
         lock (_queue)
         {
             _radioPool.Clear();
             _radioPoolAnchor = anchor;
-            var rest = ranked.Where(e => e.R.Id != winner.Id)
+            var rest = basePool.Where(e => e.R.Id != winner.Id)
                 .Take(30)
                 .OrderBy(_ => Random.Shared.Next())
                 .ToList();

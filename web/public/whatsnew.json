@@ -20,6 +20,9 @@
                      "default":  [
 
                                  ],
+                     "2.0.4":  [
+                                   "Radio picks wander through the related mix instead of repeating the same artist/channel."
+                               ],
                      "2.0.3":  [
                                    "Radio avoids repeating the same artist/channel back-to-back when other related tracks are available."
                                ],
