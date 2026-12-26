@@ -1,9 +1,20 @@
 # StreamerHub v2
 
+**OBS song request queue, Twitch + TikTok chat, and genre-wandering music radio for Windows streamers.** Viewers request songs from Twitch or TikTok chat; tracks play through a local `mpv` player, appear in a transparent OBS browser overlay, and roll into YouTube radio mixes when the queue empties. Everything runs locally on your PC — no browser tabs, no cloud service, no accounts to link beyond your own chat.
+
 StreamerHub is a Windows desktop companion for streamers: Twitch + TikTok chat in one window, live stats, and viewer song requests that play through a background player you capture in OBS.
 
 v2 replaces the old tray and browser shell with a native WebView2 window. The backend, chat services, music engine, and React dashboard still run locally on your PC. Only the shell changed.
 
+## Screenshots
+
+Music panel — now playing, search, queue, and request counts:
+
+![StreamerHub music panel](docs/dashboard.gif)
+
+Transparent queue overlay for OBS (requester handles are examples):
+
+![StreamerHub OBS overlay](docs/overlay.png)
 
 ## Download
 
@@ -119,6 +130,33 @@ Running from source rewrites the tracked `Config.json`. Keep your channel names 
 | `Updater` | Feed URL, enable flag, check interval. Ships enabled against `main/version.json`. |
 
 The dashboard only opens inside the app. Typing `127.0.0.1:<port>` in a browser no longer shows StreamerHub, and there is no phone/LAN connect. The OBS overlay stays at `http://127.0.0.1:<port>/overlay.html`.
+
+## OBS overlay setup
+
+In OBS, add a **Browser** source with:
+
+- URL: `http://127.0.0.1:51324/overlay.html` (replace `51324` if your `Config.json` uses another port)
+- Width / Height: `430` × `430`
+- Background: transparent (the overlay has no opaque backdrop)
+
+It shows the current track with a progress bar plus the next five queued songs, and scrolls through longer queues. The overlay needs no per-run key.
+
+## Chat commands
+
+`!sr <song>` (or the command set in `Music.Command`) adds a YouTube track to the queue. With `Music.AutoNextRadio` on, the player picks from YouTube radio mixes when the queue is empty, wandering across the genre instead of repeating one artist.
+
+Moderator commands:
+
+| Command | Action |
+|---|---|
+| `!skip` | Skip the current track |
+| `!revoke` | Skip the current track and block it from playing again |
+| `!dq <#>` / `!dq <#,#,#>` | Remove queued track numbers |
+| `!play` / `!pause` | Control playback |
+| `!volume <5-50>` | Set player volume |
+| `!requests on` / `!requests off` | Open or close requests |
+
+Each mod command can be disabled individually in `Config.json` (`Mod*` flags under `Music`).
 
 ## Development notes
 
