@@ -1,14 +1,12 @@
 # StreamerHub v2
 
-**OBS song request queue, Twitch + TikTok chat, and genre-wandering music radio for Windows streamers.** Viewers request songs from Twitch or TikTok chat; tracks play through a local `mpv` player, appear in a transparent OBS browser overlay, and roll into YouTube radio mixes when the queue empties. Everything runs locally on your PC — no browser tabs, no cloud service, no accounts to link beyond your own chat.
-
-StreamerHub is a Windows desktop companion for streamers: Twitch + TikTok chat in one window, live stats, and viewer song requests that play through a background player you capture in OBS.
+OBS song request queue and music radio for Windows streamers. Viewers request songs from Twitch or TikTok chat, tracks play through a local `mpv` player with a transparent OBS overlay, and an empty queue rolls into YouTube related mixes instead of looping one artist.
 
 v2 replaces the old tray and browser shell with a native WebView2 window. The backend, chat services, music engine, and React dashboard still run locally on your PC. Only the shell changed.
 
 ## Screenshots
 
-Music panel — now playing, search, queue, and request counts:
+Music panel:
 
 ![StreamerHub music panel](docs/dashboard.gif)
 
