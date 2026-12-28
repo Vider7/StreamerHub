@@ -2,6 +2,16 @@
 
 StreamerHub is a Windows desktop app for streamers that turns Twitch and TikTok chat into a live song-request queue and music player. It includes a local dashboard, a transparent OBS overlay, and an mpv-powered player.
 
+## Preview
+
+Dashboard:
+
+![StreamerHub dashboard](docs/dashboard.gif)
+
+OBS overlay:
+
+![StreamerHub OBS overlay](docs/overlay.png)
+
 ## What it does
 
 - Reads song requests from Twitch and/or TikTok chat (command like `!sr <song or link>`).
