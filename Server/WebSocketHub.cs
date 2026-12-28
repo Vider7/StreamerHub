@@ -381,7 +381,7 @@ public sealed class WebSocketHub
                 case "chat-clear":
                     _hub.ClearMessages();
                     Broadcast(new { type = "chat-clear" });
-                    Broadcast(new { type = "notice", text = "chat cleared on your pages" });
+                    Broadcast(new { type = "notice", text = "Chat cleared on your pages" });
                     break;
                 case "activity-clear":
                     _hub.ClearActivity();
@@ -407,11 +407,11 @@ public sealed class WebSocketHub
                 {
                     if (!IsLoopback(remote))
                     {
-                        Broadcast(new { type = "notice", text = "update/restart is only available from this PC" });
+                        Broadcast(new { type = "notice", text = "Update/restart is only available from this PC" });
                         break;
                     }
                     Log.Info("restart requested from dashboard");
-                    Broadcast(new { type = "notice", text = "restarting..." });
+                    Broadcast(new { type = "notice", text = "Restarting..." });
                     RestartRequested?.Invoke();
                     break;
                 }
@@ -435,6 +435,16 @@ public sealed class WebSocketHub
                 case "logs":
                 {
                     var action = doc.RootElement.TryGetProperty("action", out var act) ? act.GetString() : "";
+                    if (action == "download")
+                    {
+                        if (!IsLoopback(remote))
+                        {
+                            await SendTo(ws, new { type = "notice", text = "Log download is only available from this PC" });
+                            break;
+                        }
+                        await SaveLogsToDownloads(ws);
+                        break;
+                    }
                     await SendTo(ws, BuildLogs(action == "clear"));
                     break;
                 }
@@ -442,7 +452,7 @@ public sealed class WebSocketHub
                 {
                     if (!IsLoopback(remote))
                     {
-                        Broadcast(new { type = "notice", text = "update/restart is only available from this PC" });
+                        Broadcast(new { type = "notice", text = "Update/restart is only available from this PC" });
                         break;
                     }
                     if (Updater == null) break;
@@ -453,15 +463,15 @@ public sealed class WebSocketHub
                         if (!Updater.Ready)
                         {
                             Broadcast(new { type = "update", current = UpdateService.ReadCurrentVersion(), status = "error", latest = Updater.LatestVersion, ready = false });
-                            Broadcast(new { type = "notice", text = "no update is ready to install" });
+                            Broadcast(new { type = "notice", text = "No update is ready to install" });
                             break;
                         }
-                        Broadcast(new { type = "notice", text = "installing update v" + Updater.LatestVersion + ", restarting..." });
+                        Broadcast(new { type = "notice", text = "Installing update v" + Updater.LatestVersion + ", restarting..." });
                         var code = Updater.ApplyNow();
                         if (code != 0)
                         {
                             Broadcast(new { type = "update", current = UpdateService.ReadCurrentVersion(), status = "error", latest = Updater.LatestVersion, ready = Updater.Ready });
-                            Broadcast(new { type = "notice", text = "update could not be applied, check logs/app.log" });
+                            Broadcast(new { type = "notice", text = "Update could not be applied, check logs/app.log" });
                         }
                     }
                     break;
@@ -595,6 +605,37 @@ public sealed class WebSocketHub
         if (root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number)
             return Math.Clamp(v.GetDouble(), min, max);
         return current;
+    }
+
+    async Task SaveLogsToDownloads(WebSocket ws)
+    {
+        try
+        {
+            var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            Directory.CreateDirectory(downloads);
+            var name = "StreamerHub-log-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + ".txt";
+            var path = Path.Combine(downloads, name);
+            var src = Path.Combine(AppPaths.BaseDir, "logs", "app.log");
+            var content = File.Exists(src)
+                ? await File.ReadAllTextAsync(src)
+                : "No logs yet.\n";
+            await File.WriteAllTextAsync(path, content);
+            Log.Info("log saved to " + path);
+            Broadcast(new { type = "notice", text = "Log saved to Downloads\\" + name });
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("open log folder failed: " + ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("save log failed: " + ex.Message);
+            await SendTo(ws, new { type = "notice", text = "Could not save log: " + ex.Message });
+        }
     }
 
     object BuildLogs(bool clear)
@@ -740,7 +781,7 @@ public sealed class WebSocketHub
     IEnumerable<object> BuildActivityInit()
     {
         var s = _hub.ActivitySnapshot();
-        return s.Skip(Math.Max(0, s.Count - 150)).Select(ActivityDto);
+        return s.Skip(Math.Max(0, s.Count - 100)).Select(ActivityDto);
     }
 
     public void Broadcast(object payload)

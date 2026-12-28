@@ -317,7 +317,7 @@ export function useHub() {
           {
           const e = msg.entry as ChatEntry;
           if (!e) break;
-          setState((s) => ({ ...s, chat: [...s.chat.slice(-599), { ...e, _k: chatSeq++ }] }));
+          setState((s) => ({ ...s, chat: [...s.chat.slice(-199), { ...e, _k: chatSeq++ }] }));
           break;
         }
         case "chat-avatar": {
@@ -346,7 +346,7 @@ export function useHub() {
           const kind = (msg.kind as string) ?? "system";
           setState((s) => ({
             ...s,
-            activity: [...s.activity.slice(-199), {
+            activity: [...s.activity.slice(-99), {
               time: nowTime(), kind, text, color, _k: chatSeq++,
             }],
           }));

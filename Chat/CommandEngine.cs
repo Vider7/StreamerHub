@@ -6,7 +6,7 @@ public sealed class CommandEngine
     // UI hint cannot drift apart. Low enough that a mod cannot deafen the
     // stream, high enough to actually turn it down.
     public const int VolumeMin = 5;
-    public const int VolumeMax = 50;
+    public const int VolumeMax = 100;
     public static readonly string VolumeUsage = "usage: !volume " + VolumeMin + "-" + VolumeMax;
 
     readonly MusicConfig _cfg;
@@ -41,11 +41,23 @@ public sealed class CommandEngine
 
         var isStaff = isMod;
 
-        if (verb == "!volume" || verb == "!requests" || verb == "!play" || verb == "!pause")
+        if (verb == "!volume" || verb == "!requests" || verb == "!play" || verb == "!pause" || verb == "!pq")
         {
             if (!isStaff)
             {
                 Reply(platform, "that command is mods only");
+                return;
+            }
+            if (verb == "!pq")
+            {
+                if (!_cfg.ModTransport) { Reply(platform, "!pq is turned off"); return; }
+                if (parts.Length < 2 || !int.TryParse(parts[1].Trim(), out var n) || n < 1)
+                {
+                    Reply(platform, "usage: !pq <#>");
+                    return;
+                }
+                var played = _player.PlayQueueIndex(n - 1);
+                Reply(platform, played == null ? "no song at #" + n : "playing #" + n + ": " + played);
                 return;
             }
             if (verb == "!volume")

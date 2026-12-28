@@ -10,9 +10,9 @@ const CHAT_VOL_MIN = 5;
 const CHAT_VOL_MAX = 50;
 
 const M_PANELS = [
-  { id: "C", name: "chat" },
-  { id: "S", name: "stats" },
-  { id: "M", name: "music" },
+  { id: "C", name: "Chat" },
+  { id: "S", name: "Stats" },
+  { id: "M", name: "Music" },
 ];
 
 const KNOWN_THEMES = new Set(["amber", "rose", "mint", "violet", "blue", "rgb", "custom"]);
@@ -54,11 +54,11 @@ function WhatsNewModal({ version, onClose }: { version: string; onClose: () => v
     return () => { dead = true; };
   }, [version, onClose]);
   return (
-    <Overlay show={true} label="What's new" onBackdrop={onClose}>
+    <Overlay show={true} label="What's New" onBackdrop={onClose}>
       <div className="modal whatsnew-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <span className="modal-title">What's New!</span>
-          <button className="modal-close" onClick={onClose} aria-label="close"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+          <button className="modal-close" onClick={onClose} aria-label="Close"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         </div>
         <div className="modal-body">
           <p className="whatsnew-ver">v{version}</p>
@@ -104,7 +104,7 @@ export default function App() {
       if (!panel) return;
       const ghost = document.createElement("div");
       ghost.className = "drag-ghost";
-      ghost.textContent = panel.querySelector(".strip-title")?.textContent?.trim() || "panel";
+      ghost.textContent = panel.querySelector(".strip-title")?.textContent?.trim() || "Panel";
       document.body.appendChild(ghost);
       dragGhost = ghost;
       e.dataTransfer.setDragImage(ghost, 24, 16);
@@ -143,6 +143,7 @@ export default function App() {
   const [accent, setAccent] = React.useState<string>(() => localStorage.getItem("sh.accent") ?? "#ffffff");
   // Colorblind mode: display preference, synced to the server so the overlay follows.
   const [cbMode, setCbMode] = React.useState<string>(() => localStorage.getItem("sh.cbmode") ?? "off");
+  const [textScale, setTextScale] = React.useState<string>(() => localStorage.getItem("sh.textsize") ?? "normal");
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [wizSkip, setWizSkip] = React.useState(() => localStorage.getItem("sh.setup.skip") === "1");
   // Narrow screens (portrait and landscape phones, small windows) show one
@@ -298,6 +299,16 @@ export default function App() {
     else root.dataset.cb = cbMode;
   }, [cbMode]);
 
+  React.useEffect(() => {
+    const s = TEXT_SIZES.find((t) => t.id === textScale)?.scale ?? 1;
+    document.documentElement.style.setProperty("--text-scale", String(s));
+  }, [textScale]);
+
+  const pickTextScale = (id: string) => {
+    setTextScale(id);
+    localStorage.setItem("sh.textsize", id);
+  };
+
   const pickCbMode = (m: string) => {
     setCbMode(m);
     localStorage.setItem("sh.cbmode", m);
@@ -317,7 +328,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         {isNarrow && (
-          <button className="burger" aria-label="switch panel" aria-expanded={menuOn} onClick={() => (menuRender && menuOn ? closeMenu() : openMenu())}>
+          <button className="burger" aria-label="Switch panel" aria-expanded={menuOn} onClick={() => (menuRender && menuOn ? closeMenu() : openMenu())}>
             <i className="fa-solid fa-bars" aria-hidden="true" />
           </button>
         )}
@@ -329,7 +340,7 @@ export default function App() {
         {isNarrow && menuRender && (
           <>
             <div className={"mbackdrop" + (menuOn ? " show" : "")} onClick={closeMenu} aria-hidden="true" />
-            <div className={"mmenu" + (menuOn ? " show" : "")} role="menu" aria-label="switch panel">
+            <div className={"mmenu" + (menuOn ? " show" : "")} role="menu" aria-label="Switch panel">
               {M_PANELS.map((p) => (
                 <button key={p.id} role="menuitemradio" aria-checked={mPanel === p.id} className={"mitem" + (mPanel === p.id ? " on" : "")} onClick={() => pickMPanel(p.id)}>
                   {p.name}
@@ -372,17 +383,17 @@ export default function App() {
 
       <footer className="statusbar">
         <span className={"led " + (state.connected ? "on" : "")} aria-hidden="true" />
-        <span className="status-note">{state.notice || (state.connected ? "connected. music plays in the background app." : "connecting...")}</span>
+        <span className="status-note">{state.notice || (state.connected ? "Connected. Music plays in the background app." : "Connecting...")}</span>
         <div className="status-right">
           <span className="status-side">
             {state.update?.current ? "v" + state.update.current + " \u00B7 " : ""}
-            your settings and notes are saved in the app folder
+            Your settings and notes are saved in the app folder
           </span>
           {!isNarrow && (
             <button
               className="gearbtn"
-              aria-label="open settings"
-              title="settings - themes, account, logs"
+              aria-label="Open settings"
+              title="Settings - Themes, Account, Logs"
               onClick={() => {
                 setSettingsOpen(true);
                 send({ type: "logs" });
@@ -394,7 +405,7 @@ export default function App() {
         </div>
       </footer>
 
-      <Overlay show={!!(state.setup?.required && !wizSkip)} label="first time setup">
+      <Overlay show={!!(state.setup?.required && !wizSkip)} label="First-Time Setup">
         <SetupWizard
           account={state.account}
           app={state.app}
@@ -406,7 +417,7 @@ export default function App() {
         />
       </Overlay>
 
-      <Overlay show={settingsOpen} label="settings" onBackdrop={() => setSettingsOpen(false)}>
+      <Overlay show={settingsOpen} label="Settings" onBackdrop={() => setSettingsOpen(false)}>
         <SettingsModal
           account={state.account}
           app={state.app}
@@ -419,6 +430,8 @@ export default function App() {
           onAccent={pickAccent}
           cbMode={cbMode}
           onCbMode={pickCbMode}
+          textScale={textScale}
+          onTextScale={pickTextScale}
           update={state.update}
           onClose={() => setSettingsOpen(false)}
         />
@@ -427,10 +440,10 @@ export default function App() {
       {state.whatsNewVersion && (
         <WhatsNewModal version={state.whatsNewVersion} onClose={() => dismissWhatsNew(state.whatsNewVersion!)} />
       )}
-      <Overlay show={state.applying} label="installing update" role="alert">
+      <Overlay show={state.applying} label="Installing Update" role="alert">
         <div className="modal">
-          <div className="modal-head"><span className="modal-title">installing update</span></div>
-          <div className="modal-body"><p className="hint">hang on, the new version is swapping in and the app will restart. music resumes on its own.</p></div>
+          <div className="modal-head"><span className="modal-title">Installing Update</span></div>
+          <div className="modal-body"><p className="hint">Hang on, the new version is swapping in and the app will restart. Music resumes on its own.</p></div>
         </div>
       </Overlay>
     </div>
@@ -489,7 +502,7 @@ const PanelChatM = React.memo(function PanelChat({ chat, activity, strip, send }
     <div className="panel-inner" ref={wrapRef}>
       <div className="strip" {...strip}>
         <span className="grip" aria-hidden="true"><i className="fa-solid fa-grip-vertical" aria-hidden="true" /></span>
-        <span className="strip-title">{"chat"}</span>
+        <span className="strip-title">{"Chat"}</span>
         <span className="strip-meta">{chat.length} shown</span>
         <ClearChat send={send} />
       </div>
@@ -497,7 +510,7 @@ const PanelChatM = React.memo(function PanelChat({ chat, activity, strip, send }
         {rows.map((e) => (
           <ChatRow key={e._k ?? e.time + e.msg} e={e} />
         ))}
-        {rows.length === 0 && <div className="empty">no messages yet</div>}
+        {rows.length === 0 && <div className="empty">No messages yet.</div>}
         {trPop && (
           <TranslatePop
             x={trPop.x}
@@ -507,7 +520,7 @@ const PanelChatM = React.memo(function PanelChat({ chat, activity, strip, send }
           />
         )}
       </div>
-      <div className="chatsplit" role="separator" aria-orientation="horizontal" aria-label="resize activity feed" title="drag to resize activity"
+      <div className="chatsplit" role="separator" aria-orientation="horizontal" aria-label="Resize activity feed" title="Drag to resize activity"
         onPointerDown={onSplitDown} onPointerMove={onSplitMove} onPointerUp={endSplit} onPointerCancel={endSplit} />
       <ActivityFeed activity={activity as any[]} send={send} style={{ flex: `1 1 ${100 - split}%` }} />
     </div>
@@ -515,34 +528,19 @@ const PanelChatM = React.memo(function PanelChat({ chat, activity, strip, send }
 });
 
 function ActivityFeed({ activity, send, style }: { activity: { _k?: number; kind?: string; time: string; text: string; color?: string }[]; send: (m: Record<string, unknown>) => void; style?: React.CSSProperties }) {
-  const [showGifts, setShowGifts] = React.useState(() => (localStorage.getItem("sh.gifts") ?? "1") === "1");
-  const rows = activity.slice();
-  rows.reverse();
-  const filtered = showGifts ? rows : rows.filter((r) => r.kind !== "gift");
+  const rows = activity.slice().reverse();
   return (
     <div className="actcol" style={style}>
       <div className="actbar">
-        <span className="strip-title">activity</span>
-        <span className="strip-meta">{filtered.length} shown</span>
-        <button
-          className="mini tgl"
-          title="show or hide tiktok gifts in the activity feed"
-          aria-pressed={showGifts}
-          onClick={() => {
-            const next = !showGifts;
-            setShowGifts(next);
-            localStorage.setItem("sh.gifts", next ? "1" : "0");
-          }}
-        >
-          Activity
-        </button>
+        <span className="strip-title">Activity</span>
+        <span className="strip-meta">{rows.length} shown</span>
         <ClearChat send={send} msg="activity-clear" label="Clear" done="Cleared" />
       </div>
       <div className="actlist">
-        {filtered.map((e) => (
+        {rows.map((e) => (
           <ActivityRow key={e._k ?? e.time + e.text} e={e} />
         ))}
-        {filtered.length === 0 && <div className="empty">no activity yet</div>}
+        {rows.length === 0 && <div className="empty">No activity yet.</div>}
       </div>
     </div>
   );
@@ -593,8 +591,8 @@ function ClearChat({ send, msg = "chat-clear", action, label = "Clear", done = "
   return (
     <button
       className={"clear-btn" + (fill ? " holding" : "") + (flash ? " done" : "")}
-      title={`hold to clear ${target}`}
-      aria-label="clear, hold the button to confirm"
+      title={`Hold to clear ${target}`}
+      aria-label="Clear, hold the button to confirm"
       onPointerDown={start}
       onPointerUp={cancel}
       onPointerLeave={cancel}
@@ -682,7 +680,7 @@ function HexInput({ value, onChange }: { value: string; onChange: (c: string) =>
       spellCheck={false}
       autoComplete="off"
       maxLength={7}
-      aria-label="hex color, paste to apply"
+      aria-label="Hex color, paste to apply"
     />
   );
 }
@@ -753,7 +751,7 @@ function CustomPicker({ value, onChange }: { value: string; onChange: (c: string
         className="cpad"
         ref={padRef}
         role="slider"
-        aria-label="saturation and brightness"
+        aria-label="Saturation and brightness"
         aria-valuetext={Math.round(s) + "% saturation, " + Math.round(v) + "% brightness"}
         tabIndex={0}
         style={{ background: "linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent), " + hueBase }}
@@ -771,7 +769,7 @@ function CustomPicker({ value, onChange }: { value: string; onChange: (c: string
         className="chue"
         ref={hueRef}
         role="slider"
-        aria-label="hue"
+        aria-label="Hue"
         aria-valuemin={0}
         aria-valuemax={360}
         aria-valuenow={Math.round(hue)}
@@ -797,7 +795,7 @@ function CustomPicker({ value, onChange }: { value: string; onChange: (c: string
               setHue(hexToHsv(c)[0]);
               onChange(c);
             }}
-            aria-label={"pick " + c}
+            aria-label={"Pick " + c}
             title={c}
           />
         ))}
@@ -852,10 +850,10 @@ function TranslatePop({ x, y, text, onClose }: { x: number; y: number; text: str
     >
       <div className="trorig">{text.length > 120 ? text.slice(0, 120) + "..." : text}</div>
       {phase === "ask" && (
-        <button className="mini primary" onClick={run}>translate to english</button>
+        <button className="mini primary" onClick={run}>Translate to English</button>
       )}
-      {phase === "loading" && <span className="trsrc">translating...</span>}
-      {phase === "error" && <span className="trsrc">translation failed</span>}
+      {phase === "loading" && <span className="trsrc">Translating...</span>}
+      {phase === "error" && <span className="trsrc">Translation failed</span>}
       {phase === "done" && (
         <>
           <div className="trtext">{out}</div>
@@ -970,7 +968,10 @@ function ChatRow({ e }: { e: any }) {
           className="chatpfp"
           src={imgSrc}
           alt=""
+          width={20}
+          height={20}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgSrc((cur: string) => (e.avatarFb && cur !== e.avatarFb ? e.avatarFb : ""))}
         />
@@ -981,7 +982,7 @@ function ChatRow({ e }: { e: any }) {
       )}
       <span className="user" style={{ color: e.color }}>
         {(e.isMod || e.isBroad) && <i className="fa-solid fa-shield-halved modmark" aria-hidden="true" />}
-            {e.fanclubBadge ? <img className="fanbadge" src={e.fanclubBadge} alt="" referrerPolicy="no-referrer" title={e.fanclubName ? e.fanclubName + (e.fanclubLevel > 0 ? " lv" + e.fanclubLevel : "") : "fanclub"} onError={(ev) => { (ev.currentTarget as HTMLImageElement).style.display = "none"; }} /> : null}
+            {e.fanclubBadge ? <img className="fanbadge" src={e.fanclubBadge} alt="" width={14} height={14} loading="lazy" decoding="async" referrerPolicy="no-referrer" title={e.fanclubName ? e.fanclubName + (e.fanclubLevel > 0 ? " Lv" + e.fanclubLevel : "") : "Fanclub"} onError={(ev) => { (ev.currentTarget as HTMLImageElement).style.display = "none"; }} /> : null}
         {e.user}
       </span>
     </>
@@ -1004,7 +1005,7 @@ function ChatRow({ e }: { e: any }) {
             loading="lazy"
           />
           {e.profileUrl ? (
-            <a className="who" href={e.profileUrl} target="_blank" rel="noreferrer" title={"open " + e.user + " profile"}>
+            <a className="who" href={e.profileUrl} target="_blank" rel="noreferrer" title={"Open " + e.user + " profile"}>
               {who}
             </a>
           ) : who}
@@ -1029,23 +1030,23 @@ const PanelStatsM = React.memo(function PanelStats({ stats, twitchViewers, strip
     <div className="panel-inner">
       <div className="strip" {...strip}>
         <span className="grip" aria-hidden="true"><i className="fa-solid fa-grip-vertical" aria-hidden="true" /></span>
-        <span className="strip-title">{"stats"}</span>
+        <span className="strip-title">{"Stats"}</span>
         <span className="strip-meta">{stats ? fmt(stats.total) + " messages" : ""}</span>
       </div>
       <div className="statgrid">
         <div className="statgroup">audience</div>
-        <Srow label="tiktok viewers" value={stats ? fmt(stats.viewers) : "-"} />
-        <Srow label="peak viewers" value={stats ? fmt(stats.peakViewers) : "-"} />
-        <Srow label="twitch viewers" value={twitchViewers < 0 ? "off" : fmt(twitchViewers)} />
-        <Srow label="follows" value={stats ? fmt(stats.follows) : "-"} />
-        <Srow label="joins" value={stats ? fmt(stats.joins) : "-"} wide />
+        <Srow label="TikTok Viewers" value={stats ? fmt(stats.viewers) : "-"} />
+        <Srow label="Peak Viewers" value={stats ? fmt(stats.peakViewers) : "-"} />
+        <Srow label="Twitch Viewers" value={twitchViewers < 0 ? "off" : fmt(twitchViewers)} />
+        <Srow label="Follows" value={stats ? fmt(stats.follows) : "-"} />
+        <Srow label="Joins" value={stats ? fmt(stats.joins) : "-"} wide />
         <div className="statgroup">engagement</div>
-        <Srow label="total likes" value={stats ? fmt(stats.totalLikes) : "-"} />
-        <Srow label="msg / min" value={stats ? fmt(stats.tiktokPerMin + stats.twitchPerMin) : "-"} />
-        <Srow label="shares" value={stats ? fmt(stats.shares) : "-"} wide />
+        <Srow label="Total Likes" value={stats ? fmt(stats.totalLikes) : "-"} />
+        <Srow label="MSG / Min" value={stats ? fmt(stats.tiktokPerMin + stats.twitchPerMin) : "-"} />
+        <Srow label="Shares" value={stats ? fmt(stats.shares) : "-"} wide />
         <div className="statgroup">gifts</div>
-        <Srow label="gifts" value={stats ? fmt(stats.gifts) : "-"} />
-        <Srow label="gift value" value={stats ? fmt(stats.giftValue) : "-"} />
+        <Srow label="Gifts" value={stats ? fmt(stats.gifts) : "-"} />
+        <Srow label="Gift Value" value={stats ? fmt(stats.giftValue) : "-"} />
       </div>
     </div>
   );
@@ -1060,56 +1061,37 @@ function PanelMusic({ music, pos, send, appCommand, strip, results, searchQ, tra
     <div className="panel-inner">
       <div className="strip" {...strip}>
         <span className="grip" aria-hidden="true"><i className="fa-solid fa-grip-vertical" aria-hidden="true" /></span>
-        <span className="strip-title">{"music"}</span>
+        <span className="strip-title">Music</span>
         <span className="strip-meta">{music ? music.queue.length + " queued" : ""}</span>
         <span className="strip-div" aria-hidden="true" />
-        <IconBtn title="recently played songs" label="recently played songs" pressed={historyOpen} className="nav" onClick={() => setHistoryOpen((v) => !v)}>
+        <IconBtn title={"Crossfade: fade songs into each other" + (music?.crossfade ? " (" + (music?.crossfadeSeconds ?? 4) + "s on)" : " (off)")} label="Crossfade" pressed={!!music?.crossfade} className="nav" onClick={() => send({ type: "crossfade", on: !music?.crossfade })}>
+          <i className="fa-solid fa-wave-square" aria-hidden="true" />
+        </IconBtn>
+        <IconBtn title="Requests: allow chat song requests" label="Requests" pressed={music?.requests ?? true} className="nav" onClick={() => send({ type: "requests", on: !(music?.requests ?? true) })}>
+          <i className="fa-solid fa-envelope-open-text" aria-hidden="true" />
+        </IconBtn>
+        <IconBtn title="Recently played songs" label="Recently played songs" pressed={historyOpen} className="nav" onClick={() => setHistoryOpen((v) => !v)}>
           <i className="fa-solid fa-clock-rotate-left" aria-hidden="true" />
         </IconBtn>
-        <IconBtn title="songs you liked" label="songs you liked" pressed={likedOpen} className="nav" onClick={() => setLikedOpen((v) => !v)}>
+        <IconBtn title="Liked songs" label="Liked songs" pressed={likedOpen} className="nav" onClick={() => setLikedOpen((v) => !v)}>
           <i className="fa-solid fa-heart" aria-hidden="true" />
         </IconBtn>
-        <IconBtn title="blocked songs - they will never play again" label="blocked songs" pressed={blockedOpen} className="nav" onClick={() => setBlockedOpen((v) => !v)}>
+        <IconBtn title="Blocked songs" label="Blocked songs" pressed={blockedOpen} className="nav" onClick={() => setBlockedOpen((v) => !v)}>
           <i className="fa-solid fa-ban" aria-hidden="true" />
         </IconBtn>
-        <IconBtn title="equalizer" label="equalizer" pressed={eqOpen} className="nav" onClick={() => setEqOpen((v) => !v)}>
+        <IconBtn title="Equalizer" label="Equalizer" pressed={eqOpen} className="nav" onClick={() => setEqOpen((v) => !v)}>
           <i className="fa-solid fa-sliders" aria-hidden="true" />
         </IconBtn>
       </div>
-      <div className="music-modes">
-        <button
-          className="mini tgl"
-          title="when the queue runs out, keep playing similar songs"
-          aria-pressed={!!music?.radio}
-          onClick={() => send({ type: "radio", on: !music?.radio })}
-        >
-          Radio
-        </button>
-        <button
-          className="mini tgl"
-          title={"fade the end of each song out and the next one in" + (music?.crossfade ? " - currently " + (music?.crossfadeSeconds ?? 4) + "s overlap" : "")}
-          aria-pressed={!!music?.crossfade}
-          onClick={() => send({ type: "crossfade", on: !music?.crossfade })}
-        >
-          {music?.crossfade ? "Xfade · " + (music?.crossfadeSeconds ?? 4) + "s" : "Xfade"}
-        </button>
-        <button
-          className="mini tgl"
-          title="let viewers request songs from chat (saved, stays as set after restart)"
-          aria-pressed={music?.requests ?? true}
-          onClick={() => send({ type: "requests", on: !(music?.requests ?? true) })}
-        >
-          Requests
-        </button>
-      </div>
+
       <NowPlaying music={music} pos={pos} send={send} />
       {historyOpen && <HistoryListM history={music?.history ?? []} send={send} onClose={() => setHistoryOpen(false)} />}
       {likedOpen && <LikedListM liked={music?.liked ?? []} send={send} onClose={() => setLikedOpen(false)} />}
       {blockedOpen && <BlockedListM blocked={music?.blocked ?? []} send={send} onClose={() => setBlockedOpen(false)} />}
       {eqOpen && <EqRowM music={music} send={send} onClose={() => setEqOpen(false)} />}
-      <div className="section-label">find a track</div>
+      <div className="section-label">Find a Track</div>
       <SearchBoxM send={send} results={results} searchQ={searchQ} notes={trackNotes} />
-      <div className="section-label">up next</div>
+      <div className="section-label">Up Next</div>
       <QueueListM music={music} send={send} />
     </div>
   );
@@ -1275,15 +1257,15 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
 
         <div className="now-topline">
           <div className="now-meta-block">
-            <div className="now-title" title={now?.title ?? ""}>{now?.title ?? "queue is empty"}</div>
-            <div className="now-artist" title={now?.channel ?? ""}>{now ? (now.channel || "unknown artist") : "search below to start a track"}</div>
+            <div className="now-title" title={now?.title ?? ""}>{now?.title ?? "Queue is empty"}</div>
+            <div className="now-artist" title={now?.channel ?? ""}>{now ? (now.channel || "Unknown artist") : "Search below to start a track"}</div>
           </div>
           {now && (
             <div className="now-actions">
               <IconBtn className={"like" + (liked ? " liked" : "")} title={liked ? "undo like" : "like this song"} onClick={likeCurrent}>
                 <i className={liked ? "fa-solid fa-heart" : "fa-regular fa-heart"} aria-hidden="true" />
               </IconBtn>
-              <IconBtn className="block" title="block this song - it will never play again" onClick={() => send({ type: "block", id: now.id, title: now.title, channel: now.channel, duration: now.duration })}>
+              <IconBtn className="block" title="Block this song - it will never play again" onClick={() => send({ type: "block", id: now.id, title: now.title, channel: now.channel, duration: now.duration })}>
                 <i className="fa-solid fa-ban" aria-hidden="true" />
               </IconBtn>
             </div>
@@ -1294,7 +1276,7 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
           <div
             className="progress"
             role="slider"
-            aria-label="seek"
+            aria-label="Seek"
             aria-valuemin={0}
             aria-valuemax={Math.round(dur)}
             aria-valuenow={Math.round(cur)}
@@ -1322,13 +1304,13 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
         </div>
 
         <div className="transport transport-main">
-          <IconBtn title={music?.loop ? "loop off - let songs advance" : "loop on - replay this song until turned off"} label="loop this song" pressed={!!music?.loop} className={"loop" + (music?.loop ? " on" : "")} onClick={() => send({ type: "loop", on: !music?.loop })}><i className="fa-solid fa-repeat" aria-hidden="true" /></IconBtn>
-          <IconBtn title="previous song - E" onClick={() => send({ type: "prev" })}><i className="fa-solid fa-backward-step" aria-hidden="true" /></IconBtn>
-          <button className="play play-primary" onClick={() => send({ type: "pause", paused: playingRef.current })} aria-label="toggle play pause" title="play/pause - Space">
+          <IconBtn title={music?.loop ? "loop off - let songs advance" : "loop on - replay this song until turned off"} label="Loop this song" pressed={!!music?.loop} className={"loop" + (music?.loop ? " on" : "")} onClick={() => send({ type: "loop", on: !music?.loop })}><i className="fa-solid fa-repeat" aria-hidden="true" /></IconBtn>
+          <IconBtn title="Previous song - E" onClick={() => send({ type: "prev" })}><i className="fa-solid fa-backward-step" aria-hidden="true" /></IconBtn>
+          <button className="play play-primary" onClick={() => send({ type: "pause", paused: playingRef.current })} aria-label="Toggle play pause" title="Play/pause - Space">
             {now && !playing ? <i className="fa-solid fa-play" aria-hidden="true" /> : <i className="fa-solid fa-pause" aria-hidden="true" />}
           </button>
-          <IconBtn title="skip to next - T" onClick={() => send({ type: "skip" })}><i className="fa-solid fa-forward-step" aria-hidden="true" /></IconBtn>
-          <IconBtn title="replay this song from the start" onClick={() => now && send({ type: "replay" })}><i className="fa-solid fa-rotate-right" aria-hidden="true" /></IconBtn>
+          <IconBtn title="Skip to next - T" onClick={() => send({ type: "skip" })}><i className="fa-solid fa-forward-step" aria-hidden="true" /></IconBtn>
+          <IconBtn title="Replay this song from the start" onClick={() => now && send({ type: "replay" })}><i className="fa-solid fa-rotate-right" aria-hidden="true" /></IconBtn>
         </div>
 
         <div className="transport transport-utility">
@@ -1340,9 +1322,9 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
           >
             <button
               className={"icon vol-toggle" + (volOpen ? " on" : "")}
-              aria-label="volume"
+              aria-label="Volume"
               aria-expanded={volOpen}
-              title="volume"
+              title="Volume"
               onClick={() => setVolOpen((o) => !o)}
             >
               <i className={vol === 0 ? "fa-solid fa-volume-xmark" : vol < 50 ? "fa-solid fa-volume-low" : "fa-solid fa-volume-high"} aria-hidden="true" />
@@ -1355,7 +1337,7 @@ function NowPlaying({ music, pos, send }: { music: Music | null; pos: { position
                 max={100}
                 value={vol}
                 onChange={(e) => commitVol(Number(e.target.value))}
-                aria-label="volume level"
+                aria-label="Volume level"
               />
               <span className="vol-num mono">{vol}</span>
             </div>
@@ -1415,7 +1397,7 @@ const EqRowM = React.memo(function EqRow({ music, send, onClose }: { music: Musi
 
   return (
     <div>
-      <ListHead icon="fa-solid fa-sliders" title="equalizer" count={10} onClose={onClose} />
+      <ListHead icon="fa-solid fa-sliders" title="Equalizer" count={10} onClose={onClose} />
       <div className="eq">
       <div className="eqpresets">
         {EQ_PRESETS.map((p) => (
@@ -1433,10 +1415,10 @@ const EqRowM = React.memo(function EqRow({ music, send, onClose }: { music: Musi
         </div>
       </div>
       <div className="eqfoot">
-        <span className="eqhint">changes apply live and save automatically</span>
+        <span className="eqhint">Changes apply live and save automatically</span>
         <button
           className="mini tgl"
-          title="auto-level every song (loudness normalization)"
+          title="Auto-level every song (loudness normalization)"
           aria-pressed={loud}
           onClick={toggleLoud}
         >
@@ -1469,7 +1451,7 @@ function EqBand({ label, value, onChange }: { label: string; value: number; onCh
         className="eq-track"
         ref={ref}
         role="slider"
-        aria-label={"eq " + label}
+        aria-label={"EQ " + label}
         aria-valuemin={-12}
         aria-valuemax={12}
         aria-valuenow={v}
@@ -1546,7 +1528,7 @@ const QueueListM = React.memo(function QueueList({ music, send }: { music: Music
     }}>
       {q.length > 0 && (
         <div className="qactions">
-          <button className="mini" onClick={() => send({ type: "clearqueue" })}>clear queue</button>
+          <button className="mini" onClick={() => send({ type: "clearqueue" })}>Clear Queue</button>
         </div>
       )}
       {q.map((t, i) => (
@@ -1561,11 +1543,11 @@ const QueueListM = React.memo(function QueueList({ music, send }: { music: Music
           <span className="qtitle" title={t.title}>{t.title}</span>
           <span className="qby">{t.by}</span>
           <span className="qdur mono">{t.durationLabel}</span>
-          <button className="qgo" onClick={() => send({ type: "playat", index: i })} aria-label="play now" title="play now - interrupts the current track"><i className="fa-solid fa-play" aria-hidden="true" /></button>
-          <button className="qx" onClick={() => send({ type: "remove", index: i })} aria-label="remove from queue" title="remove from queue"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+          <button className="qgo" onClick={() => send({ type: "playat", index: i })} aria-label="Play now" title="Play now - interrupts the current track"><i className="fa-solid fa-play" aria-hidden="true" /></button>
+          <button className="qx" onClick={() => send({ type: "remove", index: i })} aria-label="Remove from queue" title="Remove from queue"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         </div>
       ))}
-      {q.length === 0 && <div className="empty">queue is empty, request songs in chat</div>}
+      {q.length === 0 && <div className="empty">Queue is empty. Request songs in chat.</div>}
     </div>
   );
 });
@@ -1580,7 +1562,7 @@ function ListHead({ icon, title, count, onClose }: { icon: string; title: string
       <i className={icon} aria-hidden="true" />
       <span className="strip-title">{title}</span>
       <span className="strip-meta">{count}</span>
-      <button className="qx" onClick={onClose} aria-label={"close " + title} title="close"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+      <button className="qx" onClick={onClose} aria-label={"Close " + title} title="Close"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
     </div>
   );
 }
@@ -1588,7 +1570,7 @@ function ListHead({ icon, title, count, onClose }: { icon: string; title: string
 const HistoryListM = React.memo(function HistoryList({ history, send, onClose }: { history: Track[]; send: (m: Record<string, unknown>) => void; onClose: () => void }) {
   return (
     <div>
-      <ListHead icon="fa-solid fa-clock-rotate-left" title="history" count={history.length} onClose={onClose} />
+      <ListHead icon="fa-solid fa-clock-rotate-left" title="History" count={history.length} onClose={onClose} />
       <div className="queuelist liblist">
       {history.map((t) => (
         <div className="qrow" key={t.id}>
@@ -1596,10 +1578,10 @@ const HistoryListM = React.memo(function HistoryList({ history, send, onClose }:
           <span className="qtitle" title={t.title}>{t.title}</span>
           <span className="qby">{t.by}</span>
           <span className="qdur mono">{t.durationLabel}</span>
-          <button className="mini" onClick={() => playTrack(send, t)} aria-label="play from history">{"play"}</button>
+          <button className="mini" onClick={() => playTrack(send, t)} aria-label="Play from history">{"Play"}</button>
         </div>
       ))}
-      {history.length === 0 && <div className="empty">no songs played yet</div>}
+      {history.length === 0 && <div className="empty">No songs played yet.</div>}
       </div>
     </div>
   );
@@ -1655,7 +1637,7 @@ const LikedListM = React.memo(function LikedList({ liked, send, onClose }: { lik
 
   return (
     <div>
-      <ListHead icon="fa-solid fa-heart" title="liked" count={liked.length} onClose={onClose} />
+      <ListHead icon="fa-solid fa-heart" title="Liked" count={liked.length} onClose={onClose} />
       <div className="queuelist liblist">
       {liked.map((t) => (
         <div className="qrow" key={t.id}>
@@ -1663,9 +1645,9 @@ const LikedListM = React.memo(function LikedList({ liked, send, onClose }: { lik
           <span className="qtitle" title={t.title}>{t.title}</span>
           <span className="qby">{t.by}</span>
           <span className="qdur mono">{t.durationLabel}</span>
-          <button className="mini" onClick={() => playTrack(send, t)} aria-label="play liked song">{"play"}</button>
-          <button className="mini" onClick={() => send({ type: "queue", id: t.id, title: t.title, channel: t.channel, duration: t.duration })} aria-label="queue liked song">{"queue"}</button>
-          <button className="mini" onClick={() => unlike(t)} aria-label="remove from liked">{"unlike"}</button>
+          <button className="mini" onClick={() => playTrack(send, t)} aria-label="Play liked song">{"Play"}</button>
+          <button className="mini" onClick={() => send({ type: "queue", id: t.id, title: t.title, channel: t.channel, duration: t.duration })} aria-label="Queue liked song">{"Queue"}</button>
+          <button className="mini" onClick={() => unlike(t)} aria-label="Remove from liked">{"Unlike"}</button>
         </div>
       ))}
       {lingering.map((r) => {
@@ -1676,12 +1658,12 @@ const LikedListM = React.memo(function LikedList({ liked, send, onClose }: { lik
             <span className="qtitle" title={r.t.title}>{r.t.title}</span>
             <span className="qby">{"unliked, " + left + "s to undo"}</span>
             <span className="qdur mono">{r.t.durationLabel}</span>
-            <button className="mini primary" onClick={() => undo(r.t)} aria-label="undo unlike">{"undo"}</button>
-            <button className="qx" onClick={() => drop(r.t.id)} aria-label="remove now" title="remove it now, no undo"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+            <button className="mini primary" onClick={() => undo(r.t)} aria-label="Undo unlike">{"Undo"}</button>
+            <button className="qx" onClick={() => drop(r.t.id)} aria-label="Remove now" title="Remove it now, no undo"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
           </div>
         );
       })}
-      {liked.length === 0 && lingering.length === 0 && <div className="empty">no liked songs yet</div>}
+      {liked.length === 0 && lingering.length === 0 && <div className="empty">No liked songs yet.</div>}
       </div>
     </div>
   );
@@ -1690,7 +1672,7 @@ const LikedListM = React.memo(function LikedList({ liked, send, onClose }: { lik
 const BlockedListM = React.memo(function BlockedList({ blocked, send, onClose }: { blocked: Track[]; send: (m: Record<string, unknown>) => void; onClose: () => void }) {
   return (
     <div>
-      <ListHead icon="fa-solid fa-ban" title="blocked" count={blocked.length} onClose={onClose} />
+      <ListHead icon="fa-solid fa-ban" title="Blocked" count={blocked.length} onClose={onClose} />
       <div className="queuelist liblist">
       {blocked.map((t) => (
         <div className="qrow" key={t.id}>
@@ -1698,10 +1680,10 @@ const BlockedListM = React.memo(function BlockedList({ blocked, send, onClose }:
           <span className="qtitle" title={t.title}>{t.title}</span>
           <span className="qby">{t.by}</span>
           <span className="qdur mono">{t.durationLabel}</span>
-          <button className="qx" onClick={() => send({ type: "unblock", id: t.id })} aria-label="unblock song" title="unblock - it can play again"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+          <button className="qx" onClick={() => send({ type: "unblock", id: t.id })} aria-label="Unblock song" title="Unblock - it can play again"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         </div>
       ))}
-      {blocked.length === 0 && <div className="empty">no blocked songs</div>}
+      {blocked.length === 0 && <div className="empty">No blocked songs.</div>}
       </div>
     </div>
   );
@@ -1758,7 +1740,7 @@ const SearchBoxM = React.memo(function SearchBox({ send, results, searchQ, notes
         <input
           className="text"
           value={q}
-          placeholder="search song..."
+          placeholder="Search song..."
           onChange={(e) => {
             const v = e.target.value;
             setQ(v);
@@ -1785,11 +1767,11 @@ const SearchBoxM = React.memo(function SearchBox({ send, results, searchQ, notes
           }}
         />
         {q.length > 0 && (
-          <button className="qx" onClick={clearBox} aria-label="clear search" title="clear search"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+          <button className="qx" onClick={clearBox} aria-label="Clear search" title="Clear search"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         )}
       </div>
-      {searching && <div className="empty">searching...</div>}
-      {noResults && <div className="empty">no results for that</div>}
+      {searching && <div className="empty">Searching...</div>}
+      {noResults && <div className="empty">No results for that.</div>}
       {shown.length > 0 && q.trim().length > 0 && (
         <div className="resultlist">
           {shown.map((r) => {
@@ -1808,8 +1790,8 @@ const SearchBoxM = React.memo(function SearchBox({ send, results, searchQ, notes
                   <span className="rchan">{r.channel}</span>
                 )}
                 <span className="rdur mono">{r.durationLabel}</span>
-                <button className="mini" onClick={() => pick(r, "play")} aria-label="play now">{"play"}</button>
-                <button className="mini primary" onClick={() => pick(r, "queue")} aria-label="add to queue">{"+ queue"}</button>
+                <button className="mini" onClick={() => pick(r, "play")} aria-label="Play now">{"Play"}</button>
+                <button className="mini primary" onClick={() => pick(r, "queue")} aria-label="Add to queue">{"+ Queue"}</button>
               </div>
             );
           })}
@@ -1828,20 +1810,27 @@ function IconBtn({ title, onClick, children, label, className, pressed }: { titl
 }
 
 const FIELD_THEMES: { id: string; name: string }[] = [
-  { id: "amber", name: "amber" },
-  { id: "rose", name: "rose" },
-  { id: "mint", name: "mint" },
-  { id: "violet", name: "violet" },
-  { id: "blue", name: "blue" },
-  { id: "rgb", name: "rgb" },
-  { id: "custom", name: "custom" },
+  { id: "amber", name: "Amber" },
+  { id: "rose", name: "Rose" },
+  { id: "mint", name: "Mint" },
+  { id: "violet", name: "Violet" },
+  { id: "blue", name: "Blue" },
+  { id: "rgb", name: "RGB" },
+  { id: "custom", name: "Custom" },
 ];
 
 const CB_MODES: { id: string; name: string }[] = [
-  { id: "off", name: "off" },
-  { id: "protan", name: "protanopia" },
-  { id: "deutan", name: "deuteranopia" },
-  { id: "tritan", name: "tritanopia" },
+  { id: "off", name: "Off" },
+  { id: "protan", name: "Protanopia" },
+  { id: "deutan", name: "Deuteranopia" },
+  { id: "tritan", name: "Tritanopia" },
+];
+
+const TEXT_SIZES: { id: string; name: string; scale: number }[] = [
+  { id: "normal", name: "Normal", scale: 1 },
+  { id: "large", name: "Large", scale: 1.2 },
+  { id: "xlarge", name: "X-Large", scale: 1.4 },
+  { id: "xxlarge", name: "XX-Large", scale: 1.6 },
 ];
 
 function shade(hex: string, amt: number): string {
@@ -1937,7 +1926,7 @@ function SetupWizard({ account, app, send, onSkip }: { account: AccountInfo | nu
 
   const save = () => {
     if (!tw.trim() && !tt.trim()) {
-      setErr("enter at least your twitch channel or tiktok username");
+      setErr("Enter at least your Twitch channel or TikTok username");
       return;
     }
     setErr("");
@@ -1956,42 +1945,42 @@ function SetupWizard({ account, app, send, onSkip }: { account: AccountInfo | nu
     <>
       <div className="modal">
         <div className="modal-head">
-          <span className="modal-title">first-time setup</span>
-          <button className="modal-close" onClick={onSkip} aria-label="skip setup for now"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+          <span className="modal-title">First-Time Setup</span>
+          <button className="modal-close" onClick={onSkip} aria-label="Skip setup for now"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         </div>
         <div className="modal-body">
           <p className="hint">
             connect your channels and the dashboard comes alive. a <span className="req">*</span> marks the fields that make chat work.
           </p>
           <div className="formrow">
-            <label className="field-label" htmlFor="wz-tw">twitch channel <span className="req">*</span></label>
+            <label className="field-label" htmlFor="wz-tw">Twitch Channel <span className="req">*</span></label>
             <input id="wz-tw" className="text" value={tw} onChange={(e) => setTw(e.target.value)} placeholder="yourchannel" autoFocus />
           </div>
           <div className="formrow">
-            <label className="field-label" htmlFor="wz-tt">tiktok username <span className="req">*</span></label>
+            <label className="field-label" htmlFor="wz-tt">TikTok Username <span className="req">*</span></label>
             <input id="wz-tt" className="text" value={tt} onChange={(e) => setTt(e.target.value)} placeholder="yourname" />
-            <p className="hint">one is enough, or both. chat and requests work on whichever you fill in.</p>
+            <p className="hint">One is enough, or both. Chat and requests work on whichever you fill in.</p>
           </div>
           <div className="formrow">
-            <label className="field-label" htmlFor="wz-cid">twitch client id</label>
-            <input id="wz-cid" className="text" value={cid} onChange={(e) => setCid(e.target.value)} placeholder="optional - works without it" />
+            <label className="field-label" htmlFor="wz-cid">Twitch Client ID</label>
+            <input id="wz-cid" className="text" value={cid} onChange={(e) => setCid(e.target.value)} placeholder="Optional - works without it" />
           </div>
           <div className="formrow">
-            <label className="field-label" htmlFor="wz-sec">twitch client secret</label>
-            <input id="wz-sec" className="text" type="password" value={sec} onChange={(e) => setSec(e.target.value)} placeholder="optional" />
+            <label className="field-label" htmlFor="wz-sec">Twitch Client Secret</label>
+            <input id="wz-sec" className="text" type="password" value={sec} onChange={(e) => setSec(e.target.value)} placeholder="Optional" />
           </div>
           <div className="formrow">
-            <label className="field-label" htmlFor="wz-cmd">chat request command</label>
+            <label className="field-label" htmlFor="wz-cmd">Chat Request Command</label>
             <input id="wz-cmd" className="text" value={cmd} onChange={(e) => setCmd(e.target.value)} />
           </div>
           <div className="formrow">
-            <label className="field-label" htmlFor="wz-cook">youtube cookies file</label>
-            <input id="wz-cook" className="text" value={cook} onChange={(e) => setCook(e.target.value)} placeholder="optional - full path to a cookies.txt" />
+            <label className="field-label" htmlFor="wz-cook">YouTube Cookies File</label>
+            <input id="wz-cook" className="text" value={cook} onChange={(e) => setCook(e.target.value)} placeholder="Optional - full path to a cookies.txt" />
           </div>
           {err && <div className="form-err">{err}</div>}
           <div className="modal-actions">
-            <button className="btn" onClick={save}>save and connect</button>
-            <button className="btn ghost" onClick={onSkip}>skip for now</button>
+            <button className="btn" onClick={save}>Save and Connect</button>
+            <button className="btn ghost" onClick={onSkip}>Skip for Now</button>
           </div>
         </div>
       </div>
@@ -2016,7 +2005,7 @@ function NumField({ id, value, onChange, min, max }: { id: string; value: string
   );
 }
 
-function SettingsModal({ account, app, logs, logError, send, theme, onTheme, accent, onAccent, cbMode, onCbMode, update, onClose }: {
+function SettingsModal({ account, app, logs, logError, send, theme, onTheme, accent, onAccent, cbMode, onCbMode, textScale, onTextScale, update, onClose }: {
   account: AccountInfo | null;
   app: AppInfo | null;
   logs: string[];
@@ -2028,6 +2017,8 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
   onAccent: (c: string) => void;
   cbMode: string;
   onCbMode: (m: string) => void;
+  textScale: string;
+  onTextScale: (id: string) => void;
   update: UpdateInfo;
   onClose: () => void;
 }) {
@@ -2122,19 +2113,30 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
     <>
       <div className="modal settings-modal">
         <div className="modal-head">
-          <span className="modal-title">settings</span>
-          <button className="modal-close" onClick={onClose} aria-label="close settings"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+          <span className="modal-title">Settings</span>
+          <button className="modal-close" onClick={onClose} aria-label="Close settings"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         </div>
         <div className="tabs" role="tablist">
           {SETTING_TABS.map((t) => (
             <button key={t} className={"tab" + (tab === t ? " on" : "") + (t === "credits" ? " right" : "")} onClick={() => setTab(t)} role="tab" aria-selected={tab === t}>
-              {t}
+              {t.charAt(0).toUpperCase() + t.slice(1)}
             </button>
           ))}
         </div>
         <div className={"modal-body" + (tab === "logs" ? " logs-body" : tab === "credits" ? " credits-body" : "")}>
           {tab === "themes" && (
             <>
+              <div className="formrow">
+                <span className="field-label" id="st-textsize">Text Size</span>
+                <div className="swatches" role="group" aria-labelledby="st-textsize">
+                  {TEXT_SIZES.map((s) => (
+                    <button key={s.id} type="button" className={"swatch" + (textScale === s.id ? " on" : "")} aria-pressed={textScale === s.id} onClick={() => onTextScale(s.id)}>
+                      {s.name}
+                    </button>
+                  ))}
+                </div>
+                <p className="hint">Scales dashboard text so it is easier to read. Your OBS overlay stays the same size.</p>
+              </div>
               <div className="swatches">
                 {FIELD_THEMES.map((t) => {
                   const dotBg = t.id === "rgb" ? THEME_COLORS.rgb : t.id === "custom" ? accent : (THEME_COLORS[t.id] ?? accent);
@@ -2148,7 +2150,7 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
               </div>
               {theme === "custom" && <CustomPicker value={accent} onChange={onAccent} />}
               <div className="formrow" style={{ marginTop: 14 }}>
-                <span className="field-label">colorblind mode</span>
+                <span className="field-label">Colorblind Mode</span>
                 <div className="swatches">
                   {CB_MODES.map((m) => (
                     <button key={m.id} className={"swatch" + (cbMode === m.id ? " on" : "")} onClick={() => onCbMode(m.id)}>
@@ -2156,7 +2158,7 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
                     </button>
                   ))}
                 </div>
-                <p className="hint">converts your picked accent to the nearest color your deficiency can tell apart. colors that are already safe stay as picked. off restores your theme.</p>
+                <p className="hint">Converts your picked accent to the nearest color your deficiency can tell apart. Colors that are already safe stay as picked. Off restores your theme.</p>
                 {cbMode !== "off" && theme !== "rgb" && (() => {
                   const base = baseAccent(theme, accent);
                   const p = cvdPalette(base, cbMode);
@@ -2170,15 +2172,15 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
                         <span className="hint">{same ? "already safe, unchanged" : `shifted from ${base} to ${p.accent}`}</span>
                       </span>
                       <span className="cbprev-row">
-                        <span className="hint">as seen with {cbMode}:</span>
+                        <span className="hint">As seen with {cbMode}:</span>
                         <span className="cb-swatch" style={{ background: seenAs(p.accent, cbMode) }} title={seenAs(p.accent, cbMode)} />
-                        <span className="hint">twitch</span>
+                        <span className="hint">Twitch</span>
                         <span className="cb-swatch" style={{ background: p.tw }} title={p.tw} />
-                        <span className="hint">tiktok</span>
+                        <span className="hint">TikTok</span>
                         <span className="cb-swatch" style={{ background: p.tt }} title={p.tt} />
-                        <span className="hint">online</span>
+                        <span className="hint">Online</span>
                         <span className="cb-swatch" style={{ background: p.ok }} title={p.ok} />
-                        <span className="hint">offline</span>
+                        <span className="hint">Offline</span>
                         <span className="cb-swatch" style={{ background: p.bad }} title={p.bad} />
                       </span>
                     </div>
@@ -2190,110 +2192,110 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
           {tab === "chat" && (
             <>
               <div className="formrow">
-                <label className="field-label" htmlFor="st-tw">twitch channel <span className="req">*</span></label>
+                <label className="field-label" htmlFor="st-tw">Twitch Channel <span className="req">*</span></label>
                 <input id="st-tw" className="text" value={tw} onChange={(e) => setTw(e.target.value)} placeholder="yourchannel" />
               </div>
               <div className="formrow">
-                <label className="field-label" htmlFor="st-tt">tiktok username <span className="req">*</span></label>
+                <label className="field-label" htmlFor="st-tt">TikTok Username <span className="req">*</span></label>
                 <input id="st-tt" className="text" value={tt} onChange={(e) => setTt(e.target.value)} placeholder="yourname" />
-                <p className="hint">one is enough, or both. chat and requests work on whichever you fill in.</p>
+                <p className="hint">One is enough, or both. Chat and requests work on whichever you fill in.</p>
               </div>
               <div className="formrow">
-                <label className="field-label" htmlFor="st-cid">twitch client id</label>
+                <label className="field-label" htmlFor="st-cid">Twitch Client ID</label>
                 <input id="st-cid" className="text" value={cid} onChange={(e) => setCid(e.target.value)} />
               </div>
               <div className="formrow">
-                <label className="field-label" htmlFor="st-sec">twitch client secret</label>
+                <label className="field-label" htmlFor="st-sec">Twitch Client Secret</label>
                 <input id="st-sec" className="text" type="password" value={sec} onChange={(e) => setSec(e.target.value)} />
               </div>
               <div className="formrow">
-                <label className="field-label" htmlFor="st-cook">youtube cookies file</label>
-                <input id="st-cook" className="text" value={cook} onChange={(e) => setCook(e.target.value)} placeholder="full path to a cookies.txt" />
+                <label className="field-label" htmlFor="st-cook">YouTube Cookies File</label>
+                <input id="st-cook" className="text" value={cook} onChange={(e) => setCook(e.target.value)} placeholder="Full path to a cookies.txt" />
               </div>
               <div className="formrow">
-                <label className="field-label" htmlFor="st-key">youtube player key</label>
-                <input id="st-key" className="text" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="leave blank to keep what is set" autoComplete="off" />
+                <label className="field-label" htmlFor="st-key">YouTube Player Key</label>
+                <input id="st-key" className="text" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Leave blank to keep what is set" autoComplete="off" />
                 <p className="hint"><span className="fpdot" style={{ background: app?.fastPath === "ok" ? "var(--green)" : app?.fastPath === "failing" ? "var(--red)" : "var(--ghost)" }} aria-hidden="true" />{app?.fastPathDetail ?? "checking song resolve health..."}</p>
               </div>
               {err && <div className="form-err">{err}</div>}
               <div className="modal-actions">
-                <button className="btn" onClick={saveChat}>save chat</button>
+                <button className="btn" onClick={saveChat}>Save Chat</button>
               </div>
             </>
           )}
           {tab === "music" && (
             <>
               <div className="group">
-                <span className="group-label">requests</span>
+                <span className="group-label">Requests</span>
                 <div className="formrow">
-                  <label className="field-label" htmlFor="st-cmd2">request word</label>
+                  <label className="field-label" htmlFor="st-cmd2">Request Word</label>
                   <input id="st-cmd2" className="text" value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="!sr" />
-                  <p className="hint">what viewers type in chat to request a song.</p>
+                  <p className="hint">What viewers type in chat to request a song.</p>
                 </div>
                 <div className="formrow">
-                  <label className="field-label" htmlFor="st-maxquery">longest request text (characters)</label>
+                  <label className="field-label" htmlFor="st-maxquery">Longest Request Text (Characters)</label>
                   <NumField id="st-maxquery" value={maxQuery} onChange={setMaxQuery} min={1} max={200} />
-                  <p className="hint">request text longer than this gets ignored.</p>
+                  <p className="hint">Request text longer than this gets ignored.</p>
                 </div>
               </div>
 
               <div className="group">
-                <span className="group-label">pacing</span>
+                <span className="group-label">Pacing</span>
                 <div className="formrow">
-                  <label className="field-label" htmlFor="st-rate">wait per viewer (seconds)</label>
+                  <label className="field-label" htmlFor="st-rate">Wait per Viewer (Seconds)</label>
                   <NumField id="st-rate" value={rateLimit} onChange={setRateLimit} min={0} max={300} />
-                  <p className="hint">how long one viewer waits between their own requests.</p>
+                  <p className="hint">How long one viewer waits between their own requests.</p>
                 </div>
                 <div className="formrow">
-<label className="field-label" htmlFor="st-cool">gap between songs (seconds)</label>
+<label className="field-label" htmlFor="st-cool">Gap Between Songs (Seconds)</label>
               <NumField id="st-cool" value={cooldown} onChange={setCooldown} min={0} max={300} />
-                  <p className="hint">breathing room before the next song starts. requests are never dropped because of it - they still queue up.</p>
+                  <p className="hint">Breathing room before the next song starts. Requests are never dropped because of it - they still queue up.</p>
                 </div>
               </div>
 
               <div className="group">
-                <span className="group-label">playback</span>
+                <span className="group-label">Playback</span>
                 <div className="formrow">
-                  <label className="field-label" htmlFor="st-defvol">startup volume</label>
+                  <label className="field-label" htmlFor="st-defvol">Startup Volume</label>
                   <NumField id="st-defvol" value={defVol} onChange={setDefVol} min={0} max={100} />
-                  <p className="hint">how loud new songs start.</p>
+                  <p className="hint">How loud new songs start.</p>
                 </div>
                 <div className="formrow">
-                  <label className="field-label" htmlFor="st-xfade">crossfade length (seconds)</label>
+                  <label className="field-label" htmlFor="st-xfade">Crossfade Length (Seconds)</label>
                   <input id="st-xfade" className="text" inputMode="decimal" value={xfadeSecs} onChange={(e) => setXfadeSecs(e.target.value)} placeholder="4" />
-                  <p className="hint">overlap between songs, 0.5 to 12.</p>
+                  <p className="hint">Overlap between songs, 0.5 to 12.</p>
                 </div>
               </div>
 
               <div className="group">
-                <span className="group-label">limits</span>
+                <span className="group-label">Limits</span>
                 <div className="formrow">
-                  <label className="field-label" htmlFor="st-maxmin">longest song (minutes)</label>
+                  <label className="field-label" htmlFor="st-maxmin">Longest Song (Minutes)</label>
                   <NumField id="st-maxmin" value={maxMin} onChange={setMaxMin} min={1} max={60} />
-                  <p className="hint">requests longer than this get skipped.</p>
+                  <p className="hint">Requests longer than this get skipped.</p>
                 </div>
                 <div className="formrow">
-                  <label className="field-label" htmlFor="st-maxq">queue limit (songs)</label>
+                  <label className="field-label" htmlFor="st-maxq">Queue Limit (Songs)</label>
                   <NumField id="st-maxq" value={maxQ} onChange={setMaxQ} min={1} max={100} />
-                  <p className="hint">how many songs can wait in line.</p>
+                  <p className="hint">How many songs can wait in line.</p>
                 </div>
               </div>
 
               <div className="group">
-                <span className="group-label">mod chat commands</span>
+                <span className="group-label">Mod Chat Commands</span>
                 <div className="formrow">
                   <div className="modtoggles">
-                    <button className="mini tgl" onClick={() => setModVol((v) => !v)} aria-pressed={modVol} title={"let mods set volume from chat (!volume " + CHAT_VOL_MIN + "-" + CHAT_VOL_MAX + ")"}>!volume</button>
-                    <button className="mini tgl" onClick={() => setModReq((v) => !v)} aria-pressed={modReq} title="let mods open and close requests (!requests on/off)">!requests</button>
-                    <button className="mini tgl" onClick={() => setModTrans((v) => !v)} aria-pressed={modTrans} title="let mods pause and resume (!play / !pause)">play/pause</button>
-                    <button className="mini tgl" onClick={() => setModSkip((v) => !v)} aria-pressed={modSkip} title="let mods skip and remove songs (!skip / !revoke / !dq)">skip</button>
+                    <button className="mini tgl" onClick={() => setModVol((v) => !v)} aria-pressed={modVol} title={"Let mods set volume from chat (!volume " + CHAT_VOL_MIN + "-" + CHAT_VOL_MAX + ")"}>!volume</button>
+                    <button className="mini tgl" onClick={() => setModReq((v) => !v)} aria-pressed={modReq} title="Let mods open and close requests (!requests on/off)">!requests</button>
+                    <button className="mini tgl" onClick={() => setModTrans((v) => !v)} aria-pressed={modTrans} title="Let mods pause and resume (!play / !pause)">play/pause</button>
+                    <button className="mini tgl" onClick={() => setModSkip((v) => !v)} aria-pressed={modSkip} title="Let mods skip and remove songs (!skip / !revoke / !dq)">skip</button>
                   </div>
-                  <p className="hint">which chat commands mods can use. off means dashboard-only (you).</p>
+                  <p className="hint">Which chat commands mods can use. Off means dashboard-only (you).</p>
                 </div>
               </div>
               {err && <div className="form-err">{err}</div>}
               <div className="modal-actions">
-                <button className="btn" onClick={saveMusic}>save music settings</button>
+                <button className="btn" onClick={saveMusic}>Save Music Settings</button>
               </div>
             </>
           )}
@@ -2319,19 +2321,19 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
             return (
               <>
                 <div className="logbar">
-                  <button className="btn ghost" onClick={() => send({ type: "update", action: "check" })} disabled={busy || st === "available"}>{busy ? "working..." : "check for updates"}</button>
-                  {st === "available" && <button className="btn" onClick={() => send({ type: "update", action: "apply" })}>install v{update.latest} and restart</button>}
-                  {update?.current && <button className="btn ghost" onClick={() => { localStorage.setItem("sh.pendingWhatsNew", update.current); window.location.reload(); }}>what's new</button>}
+                  <button className="btn ghost" onClick={() => send({ type: "update", action: "check" })} disabled={busy || st === "available"}>{busy ? "Working..." : "Check for Updates"}</button>
+                  {st === "available" && <button className="btn" onClick={() => send({ type: "update", action: "apply" })}>Install v{update.latest} and Restart</button>}
+                  {update?.current && <button className="btn ghost" onClick={() => { localStorage.setItem("sh.pendingWhatsNew", update.current); window.location.reload(); }}>What's New</button>}
                 </div>
-                {st === "not-configured" && <p className="hint">updates are off. set <span className="mono">Updater.Feed</span> in Config.json to a version.json URL to enable them.</p>}
-                {st === "error" && <p className="hint">the last check failed. confirm the feed URL and your connection, then try again.</p>}
-                <div className="upd-grid" aria-label="update status">
-                  <div className="upd-row"><span className="upd-k">current version</span><span className="upd-v mono">{cur}</span></div>
-                  <div className="upd-row"><span className="upd-k">latest version</span><span className="upd-v mono">{latest}</span></div>
-                  <div className="upd-row"><span className="upd-k">status</span><span className="upd-v"><span className={"upd-pill " + (st === "available" || st === "latest" ? "ok" : st === "error" ? "bad" : busy ? "busy" : "")}>{statusLabel[st] ?? st}</span></span></div>
-                  <div className="upd-row"><span className="upd-k">ready to install</span><span className="upd-v">{update?.ready ? "yes" : "no"}</span></div>
+                {st === "not-configured" && <p className="hint">Updates are off. Set <span className="mono">Updater.Feed</span> in Config.json to a version.json URL to enable them.</p>}
+                {st === "error" && <p className="hint">The last check failed. Confirm the feed URL and your connection, then try again.</p>}
+                <div className="upd-grid" aria-label="Update status">
+                  <div className="upd-row"><span className="upd-k">Current Version</span><span className="upd-v mono">{cur}</span></div>
+                  <div className="upd-row"><span className="upd-k">Latest Version</span><span className="upd-v mono">{latest}</span></div>
+                  <div className="upd-row"><span className="upd-k">Status</span><span className="upd-v"><span className={"upd-pill " + (st === "available" || st === "latest" ? "ok" : st === "error" ? "bad" : busy ? "busy" : "")}>{statusLabel[st] ?? st}</span></span></div>
+                  <div className="upd-row"><span className="upd-k">Ready to Install</span><span className="upd-v">{update?.ready ? "Yes" : "No"}</span></div>
                 </div>
-                <div className="upd-steps" aria-label="update process">
+                <div className="upd-steps" aria-label="Update process">
                   {steps.map((s, i) => (
                     <React.Fragment key={s.id}>
                       {i > 0 && <span className={"upd-step-line" + (s.on ? " on" : "")} aria-hidden="true" />}
@@ -2348,11 +2350,12 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
           {tab === "logs" && (
             <>
               <div className="logbar">
-                <button className="btn ghost" onClick={() => send({ type: "logs" })}>refresh</button>
-                <ClearChat send={send} msg="logs" action="clear" label="clear" done="cleared" />
+                <button className="btn ghost" onClick={() => send({ type: "logs" })}>Refresh</button>
+                <button className="btn ghost" onClick={() => send({ type: "logs", action: "download" })}>Download</button>
+                <ClearChat send={send} msg="logs" action="clear" label="Clear" done="Cleared" />
               </div>
               {logError && <div className="form-err">{logError}</div>}
-              <pre className="logbox mono">{logs.length ? logs.join("\n") : "..."}</pre>
+              <pre className="logbox mono">{logs.length ? logs.join("\n") : "No logs yet."}</pre>
             </>
           )}
           {tab === "credits" && (
@@ -2364,10 +2367,10 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
               </div>
               <div className="credits-hero">
                 <img className="pfp credits-pfp" src="./pfp.png" alt="Vida" />
-                <p className="credits-by">made by <span className="who">Vida.</span></p>
+                <p className="credits-by">Made by <span className="who">Vida.</span></p>
               </div>
               <div className="credits-mid">
-                <p className="dayone-head">here since day one</p>
+                <p className="dayone-head">Here Since Day One</p>
               </div>
               <div className="dayone-row">
                 <a className="dayone" href="https://www.tiktok.com/@happylimpleg" target="_blank" rel="noreferrer">
@@ -2375,7 +2378,7 @@ function SettingsModal({ account, app, logs, logError, send, theme, onTheme, acc
                   <span>HappyLimpLeg</span>
                 </a>
                 <a className="dayone" href="https://www.tiktok.com/@devon8509twitch" target="_blank" rel="noreferrer">
-                  <img className="pfp small" src="./dayone-devon.jpeg" alt="Devon" />
+                  <img className="pfp small" src="./dayone-devon.png" alt="Devon" />
                   <span>Devon</span>
                 </a>
               </div>

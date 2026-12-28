@@ -21,6 +21,8 @@ internal sealed class BackendHost : IAsyncDisposable
     private MusicEngine? _music;
     private MpvPlayer? _mpv;
     private MpvPlayer? _mpvB;
+    private string _mpvExe = "mpv";
+    private string _mpvDevice = "";
     private MpvPlayer? _active;
     private MpvPlayer? _fading;
     private WebApplication? _app;
@@ -85,23 +87,19 @@ internal sealed class BackendHost : IAsyncDisposable
         var tiktok = new TikTokChatService(_cfg, hub);
         var stats = new TwitchStatsService(_cfg);
 
-        var mpv = new MpvPlayer(MpvPlayer.Locate(_cfg.Music.MpvPath, "mpv"), _cfg.Music.AudioDevice);
+        _mpvExe = MpvPlayer.Locate(_cfg.Music.MpvPath, "mpv");
+        _mpvDevice = _cfg.Music.AudioDevice;
+        var mpv = new MpvPlayer(_mpvExe, _mpvDevice);
         var af0 = MpvPlayer.BuildAf(_cfg.Music.Equalizer, _cfg.Music.Loudness, FadeSeed(), -1);
         var mpvOk = mpv.Start(_cfg.Music.DefaultVolume, af0);
-        var mpvB = new MpvPlayer(MpvPlayer.Locate(_cfg.Music.MpvPath, "mpv"), _cfg.Music.AudioDevice, "streamerhub-mpv-b");
-        var mpvBOk = mpvOk && mpvB.Start(_cfg.Music.DefaultVolume, af0, killStale: false);
         if (mpvOk && _cfg.Music.LoopOne) mpv.SetLoop(true);
-        if (mpvBOk && _cfg.Music.LoopOne) mpvB.SetLoop(true);
-        if (!mpvBOk) Log.Warn("mpv second player unavailable; crossfade falls back to hard cut");
 
         var ws = new WebSocketHub(_cfg, hub, music, mpv);
         var updater = new UpdateService(_cfg.Updater, m => ws.Broadcast(m));
         ws.Updater = updater;
 
         _hub = hub; _music = music; _avatars = avatars; _active = mpv; _mpv = mpv;
-        _mpvB = mpvBOk ? mpvB : null; _twitch = twitch; _tiktok = tiktok; _stats = stats; _ws = ws; _updater = updater;
-
-        ws.Mpv2 = _mpvB;
+        _twitch = twitch; _tiktok = tiktok; _stats = stats; _ws = ws; _updater = updater;
         ws.ActivePlayer = () => _active;
         ws.PauseAll = p => { try { _active?.SetPause(p); _fading?.SetPause(p); } catch { } };
         ws.RetryCurrent = RetryCurrent;
@@ -111,14 +109,14 @@ internal sealed class BackendHost : IAsyncDisposable
             _twitch?.Stop(); _twitch?.Start();
             _tiktok?.Stop(); _tiktok?.Start();
             _stats?.Stop(); _stats?.Start();
-            ws.PublishNotice("settings saved");
+            ws.PublishNotice("Settings saved");
             ws.Broadcast(ws.BuildInit());
         };
 
         updater.PauseRequested += () => { try { _active?.SetPause(true); _fading?.SetPause(true); } catch { } Thread.Sleep(600); };
         updater.QuitRequested += () => QuitRequested?.Invoke();
 
-        WireMusic(hub, music, stats, mpv, mpvB, ws, resolver);
+        WireMusic(hub, music, stats, mpv, ws, resolver);
 
         // Global media keys (play/pause, next, previous). Must be created on
         // the same thread that runs the WinForms message loop, because the
@@ -141,6 +139,7 @@ internal sealed class BackendHost : IAsyncDisposable
         twitch.Start(); tiktok.Start(); stats.Start();
         await _app.StartAsync();
         updater.Start();
+        if (!_cfg.Music.AutoNextRadio) { _cfg.Music.AutoNextRadio = true; try { _cfg.Save(); } catch { } }
         RestoreLastPlayed(music, mpv);
         Log.Info("backend listening on http://127.0.0.1:" + Port);
     }
@@ -268,7 +267,7 @@ internal sealed class BackendHost : IAsyncDisposable
         return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(expected));
     }
 
-    private void WireMusic(ChatHub hub, MusicEngine music, TwitchStatsService stats, MpvPlayer mpv, MpvPlayer mpvB, WebSocketHub ws, YoutubeResolver resolver)
+    private void WireMusic(ChatHub hub, MusicEngine music, TwitchStatsService stats, MpvPlayer mpv, WebSocketHub ws, YoutubeResolver resolver)
     {
         var commands = new CommandEngine(_cfg.Music, music, hub, resolver);
         commands.PersistRequested += () => _cfg.Save();
@@ -287,14 +286,49 @@ internal sealed class BackendHost : IAsyncDisposable
         music.Notice += m => Log.Info("music: " + m);
         stats.Notice += m => Log.Info("stats: " + m);
 
-        mpv.Ended += () => ActiveEnded(mpv, music); mpv.Failed += () => ActiveFailed(mpv, music); mpv.Retrying += () => ActiveRetrying(mpv);
-        mpvB.Ended += () => ActiveEnded(mpvB, music); mpvB.Failed += () => ActiveFailed(mpvB, music); mpvB.Retrying += () => ActiveRetrying(mpvB);
-        mpv.PositionChanged += () => SyncMpv(ws, music); mpvB.PositionChanged += () => SyncMpv(ws, music);
-        mpv.Loaded += () => PreloadLoaded(mpv); mpvB.Loaded += () => PreloadLoaded(mpvB);
-        mpv.SeekFailed += () => SeekNotice(mpv, ws); mpvB.SeekFailed += () => SeekNotice(mpvB, ws);
+        WirePlayer(mpv, hub, music, ws);
         _twitch!.ConnectionChanged += (ok, detail) => ws.SetConn(ChatPlatform.Twitch, ok, detail);
         _tiktok!.ConnectionChanged += (ok, detail) => ws.SetConn(ChatPlatform.TikTok, ok, detail);
         stats.ViewerCountChanged += ws.SetTwitchViewers;
+    }
+
+    private void WirePlayer(MpvPlayer p, ChatHub hub, MusicEngine music, WebSocketHub ws)
+    {
+        p.Ended += () => ActiveEnded(p, music); p.Failed += () => ActiveFailed(p, music); p.Retrying += () => ActiveRetrying(p);
+        p.PositionChanged += () => SyncMpv(ws, music);
+        p.Loaded += () => PreloadLoaded(p);
+        p.SeekFailed += () => SeekNotice(p, ws);
+    }
+
+    // The second mpv only exists while a crossfade is being prepared or played,
+    // so an idle session does not carry a duplicate decoder the whole time.
+    private MpvPlayer? EnsureMpvB()
+    {
+        if (_mpvB is { Available: true }) return _mpvB;
+        RetireMpvB();
+        var p = new MpvPlayer(_mpvExe, _mpvDevice, "streamerhub-mpv-b");
+        var af = MpvPlayer.BuildAf(_cfg.Music.Equalizer, _cfg.Music.Loudness, 0, -1);
+        if (!p.Start(_cfg.Music.DefaultVolume, af, killStale: false))
+        {
+            p.Dispose();
+            Log.Warn("mpv second player unavailable; crossfade falls back to hard cut");
+            return null;
+        }
+        if (_cfg.Music.LoopOne) p.SetLoop(true);
+        _mpvB = p;
+        if (_ws != null) _ws.Mpv2 = p;
+        if (_hub != null && _music != null) WirePlayer(p, _hub, _music, _ws!);
+        return p;
+    }
+
+    private void RetireMpvB()
+    {
+        var old = _mpvB;
+        if (old == null) return;
+        _mpvB = null;
+        if (_ws != null) _ws.Mpv2 = null;
+        if (_preloadPlayer == old) { _preloadPlayer = null; _preloadId = null; _preloadForId = null; _preloadReady = false; _preloadLoaded = false; }
+        _ = Task.Run(() => { try { old.Dispose(); } catch { } });
     }
 
     private void PrewarmNext(MusicEngine music, HashSet<string> prewarming)
@@ -322,7 +356,7 @@ internal sealed class BackendHost : IAsyncDisposable
         var now = DateTime.UtcNow;
         if (now - _lastSeekNoticeUtc < TimeSpan.FromSeconds(10)) return;
         _lastSeekNoticeUtc = now;
-        ws.PublishNotice("couldn't jump there - the song is still downloading");
+        ws.PublishNotice("Couldn't jump there - the song is still downloading");
     }
 
     private void AbortPreload()
@@ -348,7 +382,7 @@ internal sealed class BackendHost : IAsyncDisposable
         if (now == null)
         {
             EndOverlap();
-            if (active.CurrentId != null) { active.CurrentId = null; active.FadeOutAndStop(); }
+            if (active.CurrentId != null) { active.CurrentId = null; active.StopAudio(); }
             return;
         }
         // Manual skip with repeat-one can target the same track id; force a real reload.
@@ -458,6 +492,8 @@ internal sealed class BackendHost : IAsyncDisposable
         }
         if (active == null || !active.Available) return;
         MaybeFadeOut(music);
+        if (_mpvB is { Available: true } b && _fading == null && _preloadPlayer != b && b != _active && !b.InTrack)
+            RetireMpvB();
         if (Math.Abs(active.Position - _lastPos) < 0.5 && active.Paused == _lastPaused) return;
         _lastPos = active.Position; _lastPaused = active.Paused;
         ws.Broadcast(new { type = "music-time", position = _lastPos, playing = !_lastPaused });
@@ -509,7 +545,7 @@ internal sealed class BackendHost : IAsyncDisposable
         var nextId = head.Result.Id; var key = now.Result.Id + "->" + nextId;
         if (key == _preloadFailKey && DateTime.UtcNow - _preloadFailAt < TimeSpan.FromSeconds(5)) return;
         if (!PreloadReady(nextId)) return;
-        var incoming = m == _mpv ? _mpvB : _mpv; if (incoming == null || !incoming.Available) return;
+        var incoming = m == _mpv ? EnsureMpvB() : _mpv; if (incoming == null || !incoming.Available) return;
         _preloadForId = now.Result.Id; _preloadId = nextId; _preloadPlayer = incoming; _preloadReady = false; _preloadLoaded = false; _preloadAtUtc = DateTime.UtcNow;
         incoming.CurrentId = nextId; incoming.SetLoop(false); incoming.SetVolume(_cfg.Music.DefaultVolume);
         incoming.LoadPaused(StreamUrl(nextId), AfForTrack(head, true, fadeInLen: fade));
@@ -673,7 +709,12 @@ internal sealed class BackendHost : IAsyncDisposable
     {
         if (_music?.NowPlaying is not { } np) return;
         if (_active is not { Available: true } m) return;
-        _cfg.Music.LastPlayed = new LastPlayedState { Id = np.Result.Id, Title = np.Result.Title, Channel = np.Result.Channel, Duration = np.Result.Duration, Position = Math.Max(0, m.Position), Playing = !m.Paused };
+        var pos = Math.Max(0, m.Position);
+        // keep last good position if mpv transiently reports 0/unavailable
+        var prev = _cfg.Music.LastPlayed;
+        if (pos <= 0.5 && prev != null && prev.Id == np.Result.Id && prev.Position > 1)
+            pos = prev.Position;
+        _cfg.Music.LastPlayed = new LastPlayedState { Id = np.Result.Id, Title = np.Result.Title, Channel = np.Result.Channel, Duration = np.Result.Duration, Position = pos, Playing = !m.Paused };
     }
 
     private void SetPaused(bool paused)

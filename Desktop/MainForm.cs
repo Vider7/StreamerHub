@@ -80,7 +80,13 @@ internal sealed class MainForm : Form
         {
             var dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamerHub", "WebView2");
             Directory.CreateDirectory(dataDir);
-            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: dataDir);
+            var options = new CoreWebView2EnvironmentOptions
+            {
+                AdditionalBrowserArguments =
+                    "--disable-breakpad --disable-background-networking " +
+                    "--disable-extensions --disable-component-update --no-first-run",
+            };
+            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: dataDir, options: options);
             await _webView.EnsureCoreWebView2Async(env);
             _webView.DefaultBackgroundColor = BackColor;
             _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -91,6 +97,34 @@ internal sealed class MainForm : Form
             {
                 if (!e.IsSuccess)
                     Log.Warn($"webview nav failed: {e.WebErrorStatus} http://127.0.0.1:{new Uri(_url).Port}/");
+            };
+            _webView.CoreWebView2.NewWindowRequested += (_, e) =>
+            {
+                var uri = e.Uri;
+                if (string.IsNullOrWhiteSpace(uri)) return;
+                if (uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.Handled = true;
+                    try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { }
+                }
+            };
+            _webView.CoreWebView2.NavigationStarting += (_, e) =>
+            {
+                var uri = e.Uri;
+                if (string.IsNullOrWhiteSpace(uri)) return;
+                if (uri.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                    uri.StartsWith("https://127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                    uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
+                    uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+                    uri.StartsWith("blob:", StringComparison.OrdinalIgnoreCase))
+                    return;
+                if (uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.Cancel = true;
+                    try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { }
+                }
             };
             _webView.Source = new Uri(_url);
         }

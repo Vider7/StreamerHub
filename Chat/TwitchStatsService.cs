@@ -7,10 +7,12 @@ namespace StreamerHub;
 public sealed class TwitchStatsService : IDisposable
 {
     readonly AppConfig _cfg;
-    readonly HttpClient _http = new();
+    HttpClient? _http;
     string? _appToken;
     DateTime _appTokenAt;
     volatile bool _stop;
+
+    HttpClient Http => _http ?? throw new ObjectDisposedException("TwitchStatsService");
 
     public event Action<long>? ViewerCountChanged;
     public event Action<string>? Notice;
@@ -22,24 +24,38 @@ public sealed class TwitchStatsService : IDisposable
 
     public void Start()
     {
+        _stop = false;
+        _http = new HttpClient();
         var channel = (_cfg.Twitch.Channel ?? "").Trim();
         var clientId = (_cfg.Twitch.ClientId ?? "").Trim();
         var secret = (_cfg.Twitch.ClientSecret ?? "").Trim();
 
         if (channel.Length == 0)
         {
-            Notice?.Invoke("viewer count off: no twitch channel in config");
-            return;
+            // Lots of people only fill in the TikTok handle under Settings > Chat.
+            // If it also looks like a Twitch login, use it for viewer count rather
+            // than leaving the stat permanently off.
+            var tiktok = (_cfg.TikTok.Username ?? "").Trim().TrimStart('@');
+            if (IsTwitchLogin(tiktok))
+            {
+                channel = tiktok;
+                Log.Info("twitch stats: no twitch channel set, using tiktok username '" + channel + "'");
+                Notice?.Invoke("Viewer count: using " + channel + " (set a twitch channel in settings to change)");
+            }
+            else
+            {
+                Notice?.Invoke("Viewer count off: set a Twitch channel in Settings > Chat");
+                return;
+            }
         }
         if (clientId.Length == 0 || secret.Length == 0)
         {
             // No Twitch account/2FA needed: use a public viewer-count lookup.
-            Log.Info("twitch stats: polling public viewer count (no credentials needed)");
-            Notice?.Invoke("viewer count: public lookup (add twitch.clientId/clientSecret for the official API)");
+            Log.Info("twitch stats: polling public viewer count for " + channel + " (no credentials needed)");
         }
         else
         {
-            Log.Info("twitch stats: polling viewer count (Twitch API)");
+            Log.Info("twitch stats: polling viewer count for " + channel + " (Twitch API)");
         }
 
         _ = Task.Run(async () =>
@@ -51,14 +67,21 @@ public sealed class TwitchStatsService : IDisposable
                     var viewers = await GetViewersAsync(channel, clientId, secret);
                     ViewerCountChanged?.Invoke(viewers);
                 }
+                catch (ObjectDisposedException)
+                {
+                    if (_stop) return;
+                }
                 catch (Exception ex)
                 {
-                    Notice?.Invoke("viewer poll: " + ex.Message);
+                    Notice?.Invoke("Viewer poll: " + ex.Message);
                 }
                 await Task.Delay(Math.Max(10, _cfg.Twitch.PollViewersSeconds) * 1000);
             }
         });
     }
+
+    static bool IsTwitchLogin(string s) =>
+        s.Length is >= 4 and <= 25 && s.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
     async Task<long> GetViewersAsync(string channel, string clientId, string secret)
     {
@@ -78,7 +101,7 @@ public sealed class TwitchStatsService : IDisposable
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.TryAddWithoutValidation("User-Agent", "StreamerHub/2.0");
             req.Headers.TryAddWithoutValidation("Accept", "text/plain,*/*");
-            using var resp = await _http.SendAsync(req);
+            using var resp = await Http.SendAsync(req);
             var body = (await resp.Content.ReadAsStringAsync()).Trim();
             if (resp.IsSuccessStatusCode)
             {
@@ -121,7 +144,7 @@ public sealed class TwitchStatsService : IDisposable
         req.Headers.TryAddWithoutValidation("Accept", "application/json");
         var payload = "{\"query\":\"query($login:String!){user(login:$login){stream{viewersCount}}}\",\"variables\":{\"login\":" + JsonSerializer.Serialize(channel) + "}}";
         req.Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
-        using var resp = await _http.SendAsync(req);
+        using var resp = await Http.SendAsync(req);
         var body = await resp.Content.ReadAsStringAsync();
         if (!resp.IsSuccessStatusCode)
             throw new Exception("public viewer lookup " + (int)resp.StatusCode + ": " + Short(body));
@@ -145,7 +168,7 @@ public sealed class TwitchStatsService : IDisposable
             "https://api.twitch.tv/helix/streams?user_login=" + Uri.EscapeDataString(channel));
         req.Headers.Add("Client-Id", clientId);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await GetTokenAsync(clientId));
-        using var resp = await _http.SendAsync(req);
+        using var resp = await Http.SendAsync(req);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
         {
             _appToken = null;
@@ -171,7 +194,7 @@ public sealed class TwitchStatsService : IDisposable
             ["client_secret"] = (_cfg.Twitch.ClientSecret ?? "").Trim(),
             ["grant_type"] = "client_credentials",
         });
-        using var resp = await _http.PostAsync("https://id.twitch.tv/oauth2/token", form);
+        using var resp = await Http.PostAsync("https://id.twitch.tv/oauth2/token", form);
         resp.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         _appToken = doc.RootElement.GetProperty("access_token").GetString();
@@ -182,7 +205,8 @@ public sealed class TwitchStatsService : IDisposable
     public void Stop()
     {
         _stop = true;
-        _http.Dispose();
+        try { _http?.Dispose(); } catch { }
+        _http = null;
     }
 
     static string Short(string s) =>

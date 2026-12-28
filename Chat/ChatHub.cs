@@ -14,8 +14,8 @@ public sealed class ChatHub
     readonly List<DateTime> _windowTwitch = new();
     readonly List<DateTime> _windowTikTok = new();
 
-    const int MessageCap = 600;
-    const int ActivityCap = 200;
+    const int MessageCap = 250;
+    const int ActivityCap = 100;
 
     public ChatHub()
     {

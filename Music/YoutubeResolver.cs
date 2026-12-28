@@ -78,7 +78,11 @@ public sealed class YoutubeResolver
 
     static void RememberUrl(string id, string? url)
     {
-        if (!string.IsNullOrEmpty(url)) _urlCache[id] = (url, DateTime.UtcNow);
+        if (string.IsNullOrEmpty(url)) return;
+        _urlCache[id] = (url, DateTime.UtcNow);
+        if (_urlCache.Count > 128) foreach (var k in _urlCache.Keys.Take(32)) _urlCache.TryRemove(k, out _);
+        LastSource[id] = "yt-explode";
+        if (LastSource.Count > 128) foreach (var k in LastSource.Keys.Take(32)) LastSource.TryRemove(k, out _);
     }
 
     public static void ForgetResolvedUrl(string id)
@@ -103,6 +107,12 @@ public sealed class YoutubeResolver
         if (!_unplayable.TryGetValue(id, out var at)) return false;
         if (DateTime.UtcNow - at > UnplayableTtl) { _unplayable.TryRemove(id, out _); return false; }
         return true;
+    }
+
+    static void NoteUnplayable(string id)
+    {
+        _unplayable.TryAdd(id, DateTime.UtcNow);
+        if (_unplayable.Count > 128) foreach (var k in _unplayable.Keys.Take(32)) _unplayable.TryRemove(k, out _);
     }
 
     static bool IsPermanentFailure(Exception ex)

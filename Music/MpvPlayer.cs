@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -729,6 +729,11 @@ public sealed class MpvPlayer : IDisposable
                             _pendingUrl = _pendingUrlHeld;
                             _pendingUrlHeld = null;
                         }
+                        else
+                        {
+                            // Fade completed with nothing queued to play next: actually stop.
+                            EnqueueStop();
+                        }
                     }
                 }
                 // If a fade was cancelled/expired but a URL was held earlier, restore it.
@@ -769,6 +774,12 @@ public sealed class MpvPlayer : IDisposable
                         if (pos is JsonElement pe && pe.ValueKind == JsonValueKind.Number)
                         {
                             Position = pe.GetDouble();
+                        }
+                        else
+                        {
+                            var p2 = Command("get_property", "playback-time");
+                            if (p2 is JsonElement p2e && p2e.ValueKind == JsonValueKind.Number)
+                                Position = p2e.GetDouble();
                         }
                         if (pause is JsonElement pp && (pp.ValueKind == JsonValueKind.True || pp.ValueKind == JsonValueKind.False))
                         {

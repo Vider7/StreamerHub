@@ -1,35 +1,50 @@
-﻿{
-    "versions":  {
-                     "2.0.0":  [
-                                   "StreamerHub now runs in its own native window instead of a tray icon and browser tab.",
-                                   "New dashboard: the whole UI has been reworked around the studio-deck look.",
-                                   "Overlay rebuilt: the song timeline now shows progress through the current track.",
-                                   "Updated app and window logo.",
-                                   "Settings now has a dedicated Updates tab.",
-                                   "Credits tab updated.",
-                                   "Chat now shows TikTok and Twitch logos instead of text tags.",
-                                   "Better reconnect logic for chat, the websocket, and playback.",
-                                   "Lower memory use and general performance tuning.",
-                                   "Debloated logs: less noise, same useful detail.",
-                                   "Liked songs now scroll, so the full list is reachable."
-                               ],
-                     "2.0.1":  [
-                                   "Music playback uses mpv (bundled) and YoutubeExplode for YouTube resolve/search (no yt-dlp).",
-                                   "Existing installations keep their current tools and update them only from the release archive."
-                               ],
-                     "default":  [
-
-                                 ],
-                     "2.0.4":  [
-                                   "Radio picks wander through the related mix instead of repeating the same artist/channel."
-                               ],
-                     "2.0.3":  [
-                                   "Radio avoids repeating the same artist/channel back-to-back when other related tracks are available."
-                               ],
-                     "2.0.2":  [
-                                   "Faster starts for uncached play/skip by prefetching the current track and serving the growing local cache.",
-                                   "YouTube resolve/search is YoutubeExplode-only (yt-dlp removed) and updated to YoutubeExplode 6.6.4.",
-                                   "Radio picks now start from the track\u0027s YouTube RD mix (fallback to artist/author), avoiding random title-match picks."
-                               ]
-                 }
+{
+  "versions": {
+    "2.0.0": [
+      "StreamerHub now runs in its own native window instead of a tray icon and browser tab.",
+      "New dashboard: the whole UI has been reworked around the studio-deck look.",
+      "Overlay rebuilt: the song timeline now shows progress through the current track.",
+      "Updated app and window logo.",
+      "Settings now has a dedicated Updates tab.",
+      "Credits tab updated.",
+      "Chat now shows TikTok and Twitch logos instead of text tags.",
+      "Better reconnect logic for chat, the websocket, and playback.",
+      "Lower memory use and general performance tuning.",
+      "Debloated logs: less noise, same useful detail.",
+      "Liked songs now scroll, so the full list is reachable."
+    ],
+    "2.0.1": [
+      "Music playback uses mpv (bundled) and YoutubeExplode for YouTube resolve/search (no yt-dlp).",
+      "Existing installations keep their current tools and update them only from the release archive."
+    ],
+    "default": [],
+    "2.0.4": [
+      "Radio picks wander through the related mix instead of repeating the same artist/channel."
+    ],
+    "2.0.3": [
+      "Radio avoids repeating the same artist/channel back-to-back when other related tracks are available."
+    ],
+    "2.0.2": [
+      "Faster starts for uncached play/skip by prefetching the current track and serving the growing local cache.",
+      "YouTube resolve/search is YoutubeExplode-only (yt-dlp removed) and updated to YoutubeExplode 6.6.4.",
+      "Radio picks now start from the track's YouTube RD mix (fallback to artist/author), avoiding random title-match picks."
+    ],
+    "2.0.5": [
+      "Settings > Themes text size control is available again and applies across the dashboard.",
+      "Liked/history lists scroll properly on small heights; the music panel layout no longer blocks them.",
+      "Twitch viewer count uses a more reliable public lookup fallback.",
+      "Translate uses fallback providers when Google rate-limits.",
+      "EQ/loudness settings reapply after restart/track restore; repeat-one skip and radio variety fixes."
+    ],
+    "2.1.0": [
+      "Chat profile links open in your default browser (not inside the app).",
+      "Liked/History/Blocked lists now have their own scrollbars so the music panel stays compact.",
+      "Music controls reorganized: Crossfade and Requests sit with the main music buttons (radio is always on).",
+      "Added !pq <#> mod command to play a specific queued song.",
+      "Logs tab saves the current log directly to your Downloads folder and opens it in File Explorer.",
+      "Twitch viewer count falls back to your handle when no Twitch channel is set, and reconnects reliably after saving settings.",
+      "Radio stays in the same genre/vibe by following the song that started it.",
+      "UI text/capitalization cleanup and smoother window rendering."
+    ]
+  }
 }

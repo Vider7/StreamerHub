@@ -14,6 +14,8 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <GCHeapHardLimit>67108864</GCHeapHardLimit>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

@@ -49,9 +49,9 @@ public static class ThumbStream
                 var body = await resp.Content.ReadAsByteArrayAsync();
                 if (body.Length == 0) continue;
                 Cache[id] = body;
-                if (Cache.Count > 256)
+                if (Cache.Count > 64)
                 {
-                    foreach (var k in Cache.Keys.Take(64)) Cache.TryRemove(k, out _);
+                    foreach (var k in Cache.Keys.Take(32)) Cache.TryRemove(k, out _);
                 }
                 return body;
             }

@@ -18,6 +18,10 @@ public sealed class MusicEngine
     bool _radioBusy;
     bool _radioQueued;
     string? _radioEarlyFor;
+    // The song that started the current radio streak. Radio keeps drawing from
+    // its related mix instead of re-anchoring every pick, so it doesn't wander
+    // into a different genre after a few songs.
+    string? _radioOrigin;
 
     public Track? NowPlaying { get; private set; }
     public double Position { get; private set; }
@@ -416,6 +420,7 @@ void BeginOrNext()
         _lastStartUtc = DateTime.UtcNow;
         _generation++;
         _radioEarlyFor = null;
+        _radioOrigin = ResolveRadioOrigin(track);
         _cfg.LastPlayed = ToLastPlayed(track, Position, Playing);
         RefreshRadioForCurrent();
         StateChanged?.Invoke();
@@ -446,6 +451,7 @@ void BeginOrNext()
             Playing = true;
             _generation++;
             _radioEarlyFor = null;
+            _radioOrigin = ResolveRadioOrigin(next);
             _cfg.LastPlayed = ToLastPlayed(next, 0, true);
         }
         RefreshRadioForCurrent();
@@ -455,28 +461,37 @@ void BeginOrNext()
         return next;
     }
 
-    // Radio picks are tied to the song they were chosen for. Manual play,
-    // going back, or jumping into the queue can leave a pick from an older
-    // song at the front; drop those so the next song follows what is playing.
+    static string? ResolveRadioOrigin(Track track) =>
+        string.Equals(track.RequestedBy, "radio", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(track.RadioAnchor)
+            ? track.RadioAnchor
+            : track.Result.Id;
+
+    // Radio picks belong to the song that started the streak, not the last pick.
+    // Manual play, going back, or jumping into the queue resets that origin and
+    // drops stale picks so the mix follows what the user actually started.
     // User-requested tracks are never touched.
     void RefreshRadioForCurrent()
     {
         string? cur;
+        string? origin;
         var dropped = 0;
         lock (_queue)
         {
             cur = NowPlaying?.Result.Id;
-            if (cur != null)
+            origin = _radioOrigin ?? cur;
+            if (cur != null && origin != null)
             {
                 for (var i = _queue.Count - 1; i >= 0; i--)
                 {
                     var t = _queue[i];
                     if (!string.Equals(t.RequestedBy, "radio", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (t.RadioAnchor != null && string.Equals(t.RadioAnchor, cur, StringComparison.Ordinal)) continue;
-                    _queue.RemoveAt(i);
-                    dropped++;
+                    if (t.RadioAnchor != null && !string.Equals(t.RadioAnchor, origin, StringComparison.Ordinal))
+                    {
+                        _queue.RemoveAt(i);
+                        dropped++;
+                    }
                 }
-                if (_radioPool.Count > 0 && _radioPoolAnchor != null && !string.Equals(_radioPoolAnchor, cur, StringComparison.Ordinal))
+                if (_radioPool.Count > 0 && _radioPoolAnchor != null && !string.Equals(_radioPoolAnchor, origin, StringComparison.Ordinal))
                 {
                     _radioPool.Clear();
                     _radioPoolAnchor = null;
@@ -484,7 +499,7 @@ void BeginOrNext()
             }
         }
         if (dropped > 0)
-            Log.Info("radio: dropped " + dropped + " queued pick(s) chosen for a different song; rebuilding for " + cur);
+            Log.Info("radio: dropped " + dropped + " queued pick(s) from an older mix; rebuilding for " + cur);
     }
 
     void PrefetchNext()
@@ -521,6 +536,25 @@ void BeginOrNext()
         Playing = playing,
     };
 
+
+    public string? PlayQueueIndex(int index)
+    {
+        Track? picked = null;
+        lock (_queue)
+        {
+            if (index < 0 || index >= _queue.Count) return null;
+            picked = _queue[index];
+            _queue.RemoveAt(index);
+            if (NowPlaying != null)
+            {
+                _history.Add(NowPlaying);
+                if (_history.Count > 30) _history.RemoveAt(0);
+            }
+        }
+        SetNowPlaying(picked);
+        PrefetchNext();
+        return picked.Result.Title;
+    }
     public void PlayNow(TrackResult result)
     {
         if (!ValidId(result.Id) || IsBlocked(result.Id)) return;
@@ -718,7 +752,7 @@ void BeginOrNext()
         {
             _cfg.LastPlayed = null;
             _radioEarlyFor = null;
-            lock (_queue) { _radioPool.Clear(); _radioPoolAnchor = null; }
+            lock (_queue) { _radioPool.Clear(); _radioPoolAnchor = null; _radioOrigin = null; }
             StateChanged?.Invoke();
             StartRadioFill();
         }
@@ -734,6 +768,7 @@ void BeginOrNext()
             Playing = false;
             _redo.Clear();
             _cfg.LastPlayed = null;
+            _radioOrigin = null;
         }
         StateChanged?.Invoke();
         PrefetchNext();
@@ -797,6 +832,7 @@ void BeginOrNext()
             _radioEarlyFor = null;
             _radioPool.Clear();
             _radioPoolAnchor = null;
+            _radioOrigin = null;
         }
         StateChanged?.Invoke();
         PrefetchNext();
@@ -856,6 +892,7 @@ void BeginOrNext()
     void StartRadioEarlyFill()
     {
         string? cur;
+        string? anchor;
         lock (_queue)
         {
             cur = NowPlaying?.Result.Id;
@@ -863,24 +900,25 @@ void BeginOrNext()
             if (_radioEarlyFor == cur && !_radioBusy) return;
             if (_radioBusy) { _radioQueued = true; return; }
             _radioEarlyFor = cur;
+            anchor = _radioOrigin ?? cur;
             _radioBusy = true;
         }
-        _ = Task.Run(() => FillRadioEarlyAsync(cur));
+        _ = Task.Run(() => FillRadioEarlyAsync(cur, anchor));
     }
 
-    async Task FillRadioEarlyAsync(string currentId)
+    async Task FillRadioEarlyAsync(string currentId, string anchor)
     {
         try
         {
-            var pick = TryPopRadioPool(currentId);
+            var pick = TryPopRadioPool(anchor);
             if (pick == null)
             {
-                var found = await FetchRadioMixAsync(currentId);
+                var found = await FetchRadioMixAsync(anchor);
                 // Empty means the mix timed out or failed. PickRadioTrack
                 // would clear the pool and set the anchor even with nothing
                 // to give, so only replace the pool on a real result set.
                 if (found.Count == 0) return;
-                pick = PickRadioTrack(found, currentId);
+                pick = PickRadioTrack(found, anchor);
             }
             if (pick == null) return;
             lock (_queue)
@@ -903,6 +941,7 @@ void BeginOrNext()
         {
             bool again;
             string? retryFor = null;
+            string? retryAnchor = null;
             lock (_queue)
             {
                 _radioBusy = false;
@@ -915,13 +954,18 @@ void BeginOrNext()
                     && _queue.Count == 0 && _radioEarlyFor != now)
                 {
                     _radioEarlyFor = now;
+                    retryAnchor = _radioOrigin ?? now;
                     _radioBusy = true;
                     retryFor = now;
                     again = false;
                 }
             }
-            if (again) StartRadioFill();
-            else if (retryFor != null) _ = Task.Run(() => FillRadioEarlyAsync(retryFor));
+            if (again)
+            {
+                if (NowPlaying != null) StartRadioEarlyFill();
+                else StartRadioFill();
+            }
+            else if (retryFor != null) _ = Task.Run(() => FillRadioEarlyAsync(retryFor, retryAnchor ?? retryFor));
             else { lock (_queue) { if (_cfg.AutoNextRadio && !_cfg.LoopOne && NowPlaying?.Result.Id == currentId && _queue.Count == 0) _radioEarlyFor = null; } }
         }
     }
@@ -966,12 +1010,11 @@ void BeginOrNext()
         }
     }
 
-    // Leftover candidates from the last related-mix fetch (YouTube returns
-    // up to 30, radio plays one). Popping these first means most radio
-    // transitions cost zero extra resolve runs. The pool belongs to the anchor it
-    // was fetched for: play something else yourself and it goes stale, so a
-    // mismatched anchor drops it and fetches fresh instead of queuing the
-    // old genre forever.
+    // Leftover candidates from the last related-mix fetch for the radio origin.
+    // Popping these first means most radio transitions cost zero extra resolve
+    // runs, and the whole streak stays in the origin's vibe instead of drifting
+    // away one related song at a time. Playing something yourself resets the
+    // origin, so a mismatched anchor drops the pool and fetches fresh.
     readonly List<TrackResult> _radioPool = new();
     string? _radioPoolAnchor;
 
@@ -983,7 +1026,7 @@ void BeginOrNext()
             if (_radioPool.Count == 0) return null;
             if (_radioPoolAnchor != null && _radioPoolAnchor != anchor)
             {
-                Log.Info("radio pool is for another song; fetching fresh for the new one");
+                Log.Info("radio pool is for another origin; fetching fresh for the new one");
                 _radioPool.Clear();
                 _radioPoolAnchor = null;
                 return null;
@@ -1035,24 +1078,35 @@ void BeginOrNext()
         }
         if (eligible.Count == 0) return null;
 
-        // Wander through the related mix instead of locking onto one artist.
-        // Avoid only the most recent channels; pick randomly from the rest.
+        // YouTube's related mix is ordered by closeness to the anchor, so favor
+        // the top of it instead of picking uniformly across 30 wild cards.
+        // Keep the most recent channels out for variety without leaving the vibe.
         var fresh = eligible.Where(e => !recentChannels.Contains((e.R.Channel ?? "").Trim())).ToList();
-        var basePool = fresh.Count > 0 ? fresh : eligible;
-        var winner = basePool[Random.Shared.Next(basePool.Count)].R;
-        // Stash the runners-up for THIS song. When a different song starts,
-        // the pool is stale and a fresh mix is fetched instead.
+        var basePool = (fresh.Count > 0 ? fresh : eligible).Take(20).ToList();
+        var winner = PickWeighted(basePool);
+        // Stash the runners-up in rank order for THIS origin. When the user
+        // starts a different song, the pool is stale and a fresh mix is fetched.
         lock (_queue)
         {
             _radioPool.Clear();
             _radioPoolAnchor = anchor;
-            var rest = basePool.Where(e => e.R.Id != winner.Id)
-                .Take(30)
-                .OrderBy(_ => Random.Shared.Next())
-                .ToList();
-            foreach (var e in rest) _radioPool.Add(e.R);
+            foreach (var e in basePool.Where(e => e.R.Id != winner.Id)) _radioPool.Add(e.R);
         }
+        Log.Info("radio pick for " + anchor + ": " + winner.Title);
         return new Track { Result = winner, RequestedBy = "radio", RequestedPlatform = null, RadioAnchor = anchor };
+    }
+
+    static TrackResult PickWeighted(List<(TrackResult R, int Rank)> pool)
+    {
+        var total = 0;
+        foreach (var e in pool) total += Math.Max(1, 21 - e.Rank);
+        var roll = Random.Shared.Next(total);
+        foreach (var e in pool)
+        {
+            roll -= Math.Max(1, 21 - e.Rank);
+            if (roll < 0) return e.R;
+        }
+        return pool[^1].R;
     }
 
     async Task FillRadioAsync()
@@ -1065,7 +1119,7 @@ void BeginOrNext()
                 _radioBusy = false;
                 return;
             }
-            anchor = _history.Count > 0 ? _history[^1].Result.Id : null;
+            anchor = _radioOrigin ?? (_history.Count > 0 ? _history[^1].Result.Id : null);
         }
         if (string.IsNullOrEmpty(anchor))
         {
